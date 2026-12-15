@@ -3460,8 +3460,9 @@ function sørgForIder() {
   );
   if (endret) lagreMan();
 }
-function byggDelt() {
+function byggDelt(innst) {
   sørgForIder();
+  const navnAnsatt = (innst && innst.ansatt) || "Ansatt";
   const m = lastMan();
   const linjer = {};
   Object.keys(m.dager).forEach(k => {
@@ -3470,12 +3471,39 @@ function byggDelt() {
       const o = { id: l.id, p: l.p, u: l.u || "", b: l.b || "", min: l.min };
       if (l.just) o.var = l.just.var;
       if (l.fraSjef) o.sjef = true;
+      o.av = typeof l.fraSjef === "string" ? l.fraSjef : l.fraSjef ? "Sjef" : navnAnsatt;
       return o;
     });
     if (ls.length) linjer[dag] = (linjer[dag] || []).concat(ls);
   });
   const prosjekter = m.prosjekter.map(p => ({ navn: p.navn, ref: p.ref || "", ferdig: !!p.ferdig, under: p.under || [] }));
   return { linjer, prosjekter, svar: lastSynk().behandlet };
+}
+// Bilder som er knyttet til et prosjekt deles med sjefen (kan slås av). Bilder uten prosjekt deles aldri.
+function byggBilder(innst) {
+  if (innst.synk && innst.synk.delBilder === false) return [];
+  const navnAnsatt = innst.ansatt || "Ansatt";
+  const ut = [];
+  const n = lastNotater();
+  Object.keys(n).forEach(k => {
+    (n[k].bilder || []).forEach(b => {
+      if (b && b.id && b.p) ut.push({ id: b.id, dag: nøkDato(k), p: b.p, u: b.u || "", av: navnAnsatt });
+    });
+  });
+  return ut;
+}
+async function lastOppBilder(innst, bilder) {
+  const sd = lastSynk();
+  sd.bilderOppe = sd.bilderOppe || {};
+  for (const b of bilder) {
+    if (sd.bilderOppe[b.id]) continue;
+    const sti = bildeSti(b.id, false);
+    if (!fm.fileExists(sti)) continue;
+    const bytes = fm.read(sti);
+    const r = await ghKall(innst, innst.synk.repo, "PUT", `ansatt/bilder/${b.id}.jpg`, { message: "bilde " + b.id, content: bytes.toBase64String() });
+    if (r.status === 200 || r.status === 201 || r.status === 422) sd.bilderOppe[b.id] = true;
+    else throw new Error(ghFeil(r));
+  }
 }
 
 // ---- Sjefens data → lokalt ----
@@ -3582,10 +3610,13 @@ async function synkNå(innst) {
   const sd = lastSynk();
   try {
     await hentFraSjef(innst);
-    const d = byggDelt();
+    const d = byggDelt(innst);
+    const bilder = byggBilder(innst);
+    await lastOppBilder(innst, bilder);
     const msg = `synk ${innst.synk.navn || "ansatt"} ${dagNøkkel(new Date())}`;
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/linjer.json", JSON.stringify(d.linjer, null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/prosjekter.json", JSON.stringify(d.prosjekter, null, 1), msg);
+    await skrivHvisEndret(innst, innst.synk.repo, "ansatt/bilder.json", JSON.stringify(bilder, null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/svar.json", JSON.stringify(d.svar, null, 1), msg);
     await synkPrivat(innst);
     sd.sist = new Date().toISOString();
@@ -3718,7 +3749,8 @@ async function synkInnstillinger(innst) {
     a.addAction(s.aktiv ? "Slå av synk" : "Slå på synk");
     a.addAction("Synk nå");
     a.addAction("Gjenopprett fra privat repo …");
-    const v = await sheetMedAvbryt(a, 4, "Tilbake");
+    a.addAction(`Del prosjektbilder med sjef: ${s.delBilder === false ? "av" : "på"} – trykk for å bytte`);
+    const v = await sheetMedAvbryt(a, 5, "Tilbake");
     if (v < 0) return;
     if (v === 0) {
       const b = new Alert();
@@ -3748,6 +3780,10 @@ async function synkInnstillinger(innst) {
       const ok = await synkNå(innst);
       await melding(ok ? "Synket" : "Synk feilet", ok ? `Ferdig. ${ventendeForslag().length} forslag venter.` : lastSynk().feil || "Ukjent feil");
     } else if (v === 3) await gjenopprettFraPrivat(innst);
+    else if (v === 4) {
+      innst.synk = Object.assign({}, s, { delBilder: s.delBilder === false });
+      lagreInnst(innst);
+    }
   }
 }
 // ==== SYNK MED GITHUB SLUTT
