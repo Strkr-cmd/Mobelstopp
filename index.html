@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="nb">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Prosjekter</title>
+<style>
+:root{--bl:#0a84ff;--bg:#f2f2f7;--kort:#fff;--tx:#111;--mu:#6b6b75;--li:#e3e3ea;--gr:#34a853;--rd:#d93025;--or:#f59e0b}
+*{box-sizing:border-box}
+body{margin:0;font:16px -apple-system,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--tx)}
+header{position:sticky;top:0;z-index:5;background:var(--kort);border-bottom:1px solid var(--li);padding:10px 14px;display:flex;align-items:center;gap:10px}
+header h1{font-size:18px;margin:0;flex:1}
+main{max-width:720px;margin:0 auto;padding:12px}
+.kort{background:var(--kort);border-radius:12px;padding:12px 14px;margin:10px 0;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.kort.trykk{cursor:pointer}
+.rad{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.stor{font-size:18px;font-weight:650}
+.mu{color:var(--mu);font-size:13px}
+button{font:inherit;border:0;border-radius:9px;padding:8px 12px;background:var(--bl);color:#fff;cursor:pointer}
+button.lys{background:#e8f1ff;color:var(--bl)}
+button.rod{background:#fdeaea;color:var(--rd)}
+button.liten{padding:4px 9px;font-size:13px}
+input,textarea,select{font:inherit;width:100%;padding:9px 10px;border:1px solid var(--li);border-radius:9px;margin:4px 0 10px;background:#fff}
+label{font-size:13px;color:var(--mu)}
+.merke{display:inline-block;font-size:12px;border-radius:6px;padding:1px 7px;margin-left:6px;background:#eef;color:#336}
+.m-venter{background:#fff4d6;color:#8a5a00}.m-god{background:#e3f6e8;color:#1b6b34}.m-av{background:#fdeaea;color:#a32}
+.stolpe{height:7px;border-radius:4px;background:#a8c5e6;margin-top:3px}
+.linje{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--li)}
+.linje:first-child{border-top:0}
+.dag{font-weight:650;margin-top:14px;display:flex;justify-content:space-between;align-items:center}
+.notat{background:#f6f8fb;border-radius:9px;padding:8px 10px;margin:6px 0;font-size:14px}
+.notat img{max-width:100%;border-radius:8px;margin-top:6px;display:block}
+dialog{border:0;border-radius:14px;padding:16px;width:min(92vw,440px)}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+.knapper{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
+.feil{background:#fdeaea;color:var(--rd);border-radius:10px;padding:10px;margin:10px 0}
+.tom{text-align:center;color:var(--mu);padding:30px 10px}
+a{color:var(--bl)}
+</style>
+</head>
+<body>
+<header><h1 id="tittel">Prosjekter</h1><span id="verktoy"></span></header>
+<main id="app"></main>
+<dialog id="dlg"></dialog>
+<script>
+"use strict";
+// Prosjektside for sjef. Leser og skriver bare i det delte prosjekt-repoet (mobelstopp-prosjekt) via GitHub-API.
+// Ingen data eller hemmeligheter ligger i denne siden; tokenet lagres bare i denne nettleseren.
+const LS = "mobelstopp_sjef_v1";
+let cfg = null;
+try { cfg = JSON.parse(localStorage.getItem(LS) || "null"); } catch (e) {}
+const S = { linjer: {}, prosjekter: [], svar: {}, forslag: [], notater: [], sjefPros: [], valgt: null, feil: "", laster: false, bilder: {} };
+
+const $ = s => document.querySelector(s);
+const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = m => { m = Math.round(m); const neg = m < 0; m = Math.abs(m); return (neg ? "-" : "") + Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0"); };
+const UKE = ["søn", "man", "tir", "ons", "tor", "fre", "lør"];
+const dato = d => { const [y, m, dd] = d.split("-").map(Number); const x = new Date(y, m - 1, dd); return `${UKE[x.getDay()]} ${String(dd).padStart(2, "0")}.${String(m).padStart(2, "0")}.${y}`; };
+const nyId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function parseTid(t) {
+  t = String(t).trim().replace(",", ".");
+  let m = /^(\d+):(\d{1,2})$/.exec(t);
+  if (m) return +m[1] * 60 + +m[2];
+  if (/^\d+(\.\d+)?$/.test(t)) return Math.round(parseFloat(t) * 60);
+  return null;
+}
+
+// ---------- GitHub ----------
+async function gh(metode, sti, body, raw) {
+  const url = `https://api.github.com/repos/${cfg.eier}/${cfg.repo}/contents/${sti.split("/").map(encodeURIComponent).join("/")}`;
+  return fetch(url, {
+    method: metode,
+    cache: "no-store",
+    headers: Object.assign({ Authorization: "Bearer " + cfg.token, Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }, body ? { "Content-Type": "application/json" } : {}),
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+const dekod = b64 => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, "")), c => c.charCodeAt(0)));
+const kod = t => { const b = new TextEncoder().encode(t); let s = ""; b.forEach(x => (s += String.fromCharCode(x))); return btoa(s); };
+async function les(sti, standard) {
+  const r = await gh("GET", sti);
+  if (r.status === 404) return { data: standard, sha: null };
+  if (r.status === 401 || r.status === 403) throw new Error("Ingen tilgang (sjekk token og at du er invitert til repoet).");
+  if (!r.ok) throw new Error("GitHub " + r.status);
+  const j = await r.json();
+  return { data: JSON.parse(dekod(j.content)), sha: j.sha };
+}
+async function skrivFil(sti, b64, sha, msg) {
+  const r = await gh("PUT", sti, Object.assign({ message: msg, content: b64 }, sha ? { sha } : {}));
+  if (!r.ok) { const e = new Error("GitHub " + r.status); e.status = r.status; throw e; }
+}
+// Legger til i en liste-fil (les, endre, skriv). Prøver én gang til ved konflikt.
+async function leggTil(sti, obj, msg) {
+  for (let i = 0; i < 2; i++) {
+    const f = await les(sti, []);
+    const liste = Array.isArray(f.data) ? f.data : [];
+    liste.push(obj);
+    try { await skrivFil(sti, kod(JSON.stringify(liste, null, 1)), f.sha, msg); return; }
+    catch (e) { if (i === 1 || (e.status !== 409 && e.status !== 422)) throw e; }
+  }
+}
+
+async function last() {
+  S.laster = true; S.feil = ""; teg();
+  try {
+    const [l, p, sv, f, n, sp] = await Promise.all([
+      les("ansatt/linjer.json", {}), les("ansatt/prosjekter.json", []), les("ansatt/svar.json", {}),
+      les("sjef/forslag.json", []), les("sjef/notater.json", []), les("sjef/prosjekter.json", []),
+    ]);
+    S.linjer = l.data || {}; S.prosjekter = p.data || []; S.svar = sv.data || {};
+    S.forslag = f.data || []; S.notater = n.data || []; S.sjefPros = sp.data || [];
+  } catch (e) { S.feil = e.message || String(e); }
+  S.laster = false; teg();
+}
+
+// ---------- Utledede data ----------
+function prosjektNavn() {
+  const n = new Set();
+  S.prosjekter.forEach(p => n.add(p.navn));
+  S.sjefPros.forEach(p => n.add(p.navn));
+  Object.values(S.linjer).forEach(ls => ls.forEach(l => n.add(l.p)));
+  return [...n].sort((a, b) => a.localeCompare(b, "nb"));
+}
+function underkat(navn) {
+  const u = new Set();
+  [...S.prosjekter, ...S.sjefPros].filter(p => p.navn === navn).forEach(p => (p.under || []).forEach(x => u.add(x)));
+  Object.values(S.linjer).forEach(ls => ls.filter(l => l.p === navn && l.u).forEach(l => u.add(l.u)));
+  return [...u].sort((a, b) => a.localeCompare(b, "nb"));
+}
+const venter = f => !S.svar[f.id];
+function prosjektData(navn) {
+  const dager = {};
+  let tot = 0;
+  const under = {};
+  Object.keys(S.linjer).sort().forEach(d => {
+    S.linjer[d].filter(l => l.p === navn).forEach(l => {
+      (dager[d] = dager[d] || []).push(l);
+      tot += l.min;
+      const k = l.u || "Uten underkategori";
+      const x = (under[k] = under[k] || { min: 0, dager: new Set() });
+      x.min += l.min; x.dager.add(d);
+    });
+  });
+  return { dager, tot, under };
+}
+
+// ---------- Visning ----------
+function teg() {
+  const v = $("#verktoy"), a = $("#app");
+  $("#tittel").textContent = S.valgt ? S.valgt : "Prosjekter";
+  if (!cfg) { v.innerHTML = ""; return innlogging(); }
+  v.innerHTML = (S.valgt ? '<button class="lys liten" id="tilb">‹ Alle</button> ' : "") + '<button class="lys liten" id="opp">↻</button> <button class="lys liten" id="ut">Logg ut</button>';
+  const tb = $("#tilb"); if (tb) tb.onclick = () => { S.valgt = null; teg(); };
+  $("#opp").onclick = last;
+  $("#ut").onclick = () => { if (confirm("Logge ut? Tokenet fjernes fra denne nettleseren.")) { localStorage.removeItem(LS); cfg = null; teg(); } };
+  let h = "";
+  if (S.feil) h += `<div class="feil">${esc(S.feil)}</div>`;
+  if (S.laster) h += '<div class="tom">Henter …</div>';
+  a.innerHTML = h;
+  if (S.laster) return;
+  if (S.valgt) a.insertAdjacentHTML("beforeend", prosjektSide(S.valgt)); else a.insertAdjacentHTML("beforeend", oversikt());
+  bind();
+}
+function oversikt() {
+  const navn = prosjektNavn();
+  let h = '<div class="rad"><span class="mu">Timer er hentet fra registreringene til de ansatte.</span><button id="nyttP">+ Nytt prosjekt</button></div>';
+  if (!navn.length) h += '<div class="tom">Ingen prosjekter ennå.</div>';
+  navn.forEach(n => {
+    const d = prosjektData(n);
+    const ventende = S.forslag.filter(f => f.p === n && venter(f)).length;
+    const meta = [...S.prosjekter, ...S.sjefPros].find(p => p.navn === n) || {};
+    h += `<div class="kort trykk" data-p="${esc(n)}"><div class="rad"><span class="stor">${esc(n)}${meta.ferdig ? '<span class="merke">ferdig</span>' : ""}</span><span class="stor">${fmt(d.tot)} t</span></div>
+      <div class="mu">${Object.keys(d.dager).length} dager${ventende ? ` · <span class="merke m-venter">${ventende} forslag venter</span>` : ""}</div></div>`;
+  });
+  return h;
+}
+function prosjektSide(navn) {
+  const d = prosjektData(navn);
+  const maks = Math.max(1, ...Object.values(d.under).map(x => x.min));
+  let h = `<div class="kort"><div class="rad"><span class="stor">Totalt</span><span class="stor">${fmt(d.tot)} t</span></div><div class="mu">${Object.keys(d.dager).length} dager med registrert tid</div>
+    <div style="margin-top:8px"><button class="lys" id="nyU">+ Ny underkategori</button></div></div>`;
+  h += '<div class="kort"><b>Underkategorier</b>';
+  const ks = Object.keys(d.under).sort((a, b) => d.under[b].min - d.under[a].min);
+  if (!ks.length) h += '<div class="mu">Ingen timer ennå.</div>';
+  ks.forEach(k => { const x = d.under[k]; h += `<div style="margin-top:8px"><div class="rad"><span>${esc(k)}</span><span><b>${fmt(x.min)} t</b> <span class="mu">${x.dager.size} dag${x.dager.size === 1 ? "" : "er"}</span></span></div><div class="stolpe" style="width:${(x.min / maks) * 100}%"></div></div>`; });
+  h += "</div>";
+  const alleDager = new Set([...Object.keys(d.dager), ...S.notater.filter(n => n.p === navn).map(n => n.dag), ...S.forslag.filter(f => f.p === navn && venter(f)).map(f => f.dag)]);
+  h += '<div class="rad" style="margin-top:14px"><b>Dag for dag</b><button class="lys liten" id="nyDag">+ Legg til dag</button></div>';
+  [...alleDager].sort().reverse().forEach(dg => {
+    const ls = d.dager[dg] || [];
+    const sum = ls.reduce((t, l) => t + l.min, 0);
+    h += `<div class="kort"><div class="dag"><span>${dato(dg)}</span><span>${fmt(sum)} t</span></div>`;
+    ls.forEach(l => {
+      const fs = S.forslag.filter(f => f.linjeId === l.id && venter(f));
+      h += `<div class="linje"><div>${esc(l.u || "Uten underkategori")} · ${fmt(l.min)} t${l.b ? ' <span class="mu">· ' + esc(l.b) + "</span>" : ""}
+        ${l.var != null ? `<span class="merke m-god">justert, var ${fmt(l.var)}</span>` : ""}${l.sjef ? '<span class="merke">lagt til av sjef</span>' : ""}
+        ${fs.map(f => `<span class="merke m-venter">${f.type === "slett" ? "sletting venter" : fmt(f.fra) + " → " + fmt(f.til) + " venter"}</span>`).join("")}</div>
+        <div style="white-space:nowrap"><button class="lys liten" data-endre="${esc(l.id)}" data-dag="${dg}">Endre</button> <button class="rod liten" data-slett="${esc(l.id)}" data-dag="${dg}">Slett</button></div></div>`;
+    });
+    S.forslag.filter(f => f.p === navn && f.dag === dg && f.type === "ny" && venter(f)).forEach(f => { h += `<div class="linje"><div>${esc(f.u || "Uten underkategori")} · ${fmt(f.til)} t <span class="merke m-venter">ny linje venter</span></div></div>`; });
+    S.forslag.filter(f => f.p === navn && f.dag === dg && S.svar[f.id] && S.svar[f.id].status === "avslått").forEach(f => { h += `<div class="mu">Avslått forslag: ${f.type === "ny" ? "ny linje" : f.type === "slett" ? "sletting" : fmt(f.fra) + " → " + fmt(f.til)}</div>`; });
+    S.notater.filter(n => n.p === navn && n.dag === dg).forEach(n => { h += `<div class="notat">${esc(n.tekst)}<div class="mu">${esc(n.av || "sjef")}</div>${n.bilde ? `<img data-bilde="${esc(n.id)}" alt="">` : ""}</div>`; });
+    h += `<div class="knapper"><button class="lys liten" data-ny="${dg}">+ Linje</button><button class="lys liten" data-not="${dg}">+ Notat/bilde</button></div></div>`;
+  });
+  return h;
+}
+function bind() {
+  const $$ = (s, f) => document.querySelectorAll(s).forEach(f);
+  $$("[data-p]", e => (e.onclick = () => { S.valgt = e.dataset.p; teg(); scrollTo(0, 0); }));
+  const np = $("#nyttP"); if (np) np.onclick = nyttProsjekt;
+  const nu = $("#nyU"); if (nu) nu.onclick = nyUnder;
+  const nd = $("#nyDag"); if (nd) nd.onclick = () => dialog("Legg til dag", '<label>Dato</label><input type="date" id="d_dato">', v => { const d = $("#d_dato").value; if (!d) return false; nyLinje(d); return true; });
+  $$("[data-endre]", e => (e.onclick = () => endreLinje(e.dataset.endre, e.dataset.dag)));
+  $$("[data-slett]", e => (e.onclick = () => slettLinje(e.dataset.slett, e.dataset.dag)));
+  $$("[data-ny]", e => (e.onclick = () => nyLinje(e.dataset.ny)));
+  $$("[data-not]", e => (e.onclick = () => nyttNotat(e.dataset.not)));
+  $$("img[data-bilde]", async e => {
+    const id = e.dataset.bilde;
+    try {
+      if (!S.bilder[id]) { const r = await gh("GET", `sjef/bilder/${id}.jpg`, null, true); if (r.ok) S.bilder[id] = URL.createObjectURL(await r.blob()); }
+      if (S.bilder[id]) e.src = S.bilder[id];
+    } catch (x) {}
+  });
+}
+
+// ---------- Dialoger ----------
+function dialog(tittel, felt, ok, okTekst) {
+  const d = $("#dlg");
+  d.innerHTML = `<h3 style="margin-top:0">${esc(tittel)}</h3>${felt}<div id="dfeil" class="mu" style="color:#d93025"></div><div class="knapper"><button class="lys" id="dav">Avbryt</button><button id="dok">${okTekst || "Lagre"}</button></div>`;
+  $("#dav").onclick = () => d.close();
+  $("#dok").onclick = async () => {
+    $("#dok").disabled = true;
+    try { const r = await ok(); if (r !== false) d.close(); } catch (e) { $("#dfeil").textContent = e.message || String(e); }
+    $("#dok").disabled = false;
+  };
+  d.showModal();
+}
+const av = () => cfg.navn || "Sjef";
+function valgListe(id, liste, verdi) { return `<select id="${id}">${liste.map(x => `<option ${x === verdi ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`; }
+function innlogging() {
+  $("#app").innerHTML = `<div class="kort"><h3 style="margin-top:0">Logg inn</h3>
+  <label>GitHub-bruker (eier av repoet)</label><input id="l_eier" value="Strkr-cmd" autocapitalize="off">
+  <label>Repo</label><input id="l_repo" value="mobelstopp-prosjekt" autocapitalize="off">
+  <label>Ditt navn</label><input id="l_navn" value="Sjef">
+  <label>Token (fine-grained, kun dette repoet, lese og skrive innhold)</label><input id="l_tok" type="password" autocomplete="off">
+  <button id="l_ok">Logg inn</button><p class="mu">Tokenet lagres bare i denne nettleseren og sendes bare til GitHub.</p></div>`;
+  $("#l_ok").onclick = () => {
+    cfg = { eier: $("#l_eier").value.trim(), repo: $("#l_repo").value.trim(), navn: $("#l_navn").value.trim() || "Sjef", token: $("#l_tok").value.trim() };
+    if (!cfg.eier || !cfg.repo || !cfg.token) { cfg = null; return; }
+    localStorage.setItem(LS, JSON.stringify(cfg));
+    last();
+  };
+}
+function nyttProsjekt() {
+  dialog("Nytt prosjekt", '<label>Navn</label><input id="p_navn"><label>Første underkategori (valgfritt)</label><input id="p_u">', async () => {
+    const navn = $("#p_navn").value.trim(); if (!navn) return false;
+    const u = $("#p_u").value.trim();
+    await leggTil("sjef/prosjekter.json", { navn, under: u ? [u] : [], av: av(), tid: new Date().toISOString() }, `nytt prosjekt ${navn}`);
+    S.sjefPros.push({ navn, under: u ? [u] : [] }); S.valgt = navn; teg();
+  });
+}
+function nyUnder() {
+  dialog("Ny underkategori", '<label>Navn</label><input id="u_navn">', async () => {
+    const u = $("#u_navn").value.trim(); if (!u) return false;
+    await leggTil("sjef/prosjekter.json", { navn: S.valgt, under: [u], av: av(), tid: new Date().toISOString() }, `ny underkategori ${u}`);
+    S.sjefPros.push({ navn: S.valgt, under: [u] }); teg();
+  });
+}
+function finnLinje(id, dag) { return (S.linjer[dag] || []).find(l => l.id === id); }
+function endreLinje(id, dag) {
+  const l = finnLinje(id, dag); if (!l) return;
+  dialog(`Foreslå endring · ${l.u || "Uten underkategori"} ${dato(dag)}`,
+    `<label>Nye timer (nå ${fmt(l.min)}). Skriv 1:30 eller 1,5</label><input id="e_t" value="${fmt(l.min)}" inputmode="decimal"><label>Kommentar</label><textarea id="e_k" rows="2" placeholder="Hvorfor?"></textarea>
+     <div class="mu">Forslaget må godkjennes av den ansatte før timene endres.</div>`,
+    async () => {
+      const til = parseTid($("#e_t").value); if (til === null || til < 0) throw new Error("Skriv timer som 1:30 eller 1,5");
+      if (til === l.min) return false;
+      await send({ type: "endre", dag, linjeId: l.id, p: l.p, u: l.u, fra: l.min, til, kommentar: $("#e_k").value.trim() });
+    }, "Send forslag");
+}
+function slettLinje(id, dag) {
+  const l = finnLinje(id, dag); if (!l) return;
+  dialog("Foreslå sletting", `<p>Slette ${esc(l.u || "Uten underkategori")} ${fmt(l.min)} t, ${dato(dag)}?</p><label>Kommentar</label><textarea id="e_k" rows="2"></textarea>`,
+    async () => { await send({ type: "slett", dag, linjeId: l.id, p: l.p, u: l.u, fra: l.min, til: 0, kommentar: $("#e_k").value.trim() }); }, "Send forslag");
+}
+function nyLinje(dag) {
+  S.valgt = S.valgt;
+  const u = underkat(S.valgt);
+  dialog(`Foreslå ny linje · ${dato(dag)}`,
+    `<label>Underkategori</label>${valgListe("n_u", ["", ...u], "")}<label>…eller ny</label><input id="n_u2"><label>Timer (1:30 eller 1,5)</label><input id="n_t" inputmode="decimal"><label>Beskrivelse</label><input id="n_b"><label>Kommentar</label><textarea id="n_k" rows="2"></textarea>`,
+    async () => {
+      const til = parseTid($("#n_t").value); if (!til) throw new Error("Skriv timer som 1:30 eller 1,5");
+      await send({ type: "ny", dag, p: S.valgt, u: $("#n_u2").value.trim() || $("#n_u").value, b: $("#n_b").value.trim(), til, kommentar: $("#n_k").value.trim() });
+    }, "Send forslag");
+}
+async function send(f) {
+  const o = Object.assign({ id: nyId(), p: S.valgt, av: av(), tid: new Date().toISOString() }, f);
+  await leggTil("sjef/forslag.json", o, `forslag ${o.type} ${o.dag}`);
+  S.forslag.push(o); teg();
+}
+function nyttNotat(dag) {
+  dialog(`Notat · ${dato(dag)}`, `<label>Notat</label><textarea id="t_n" rows="3"></textarea><label>Bilde (valgfritt)</label><input id="t_b" type="file" accept="image/*">`, async () => {
+    const tekst = $("#t_n").value.trim(); const fil = $("#t_b").files[0];
+    if (!tekst && !fil) return false;
+    const id = nyId();
+    if (fil) await lastOppBilde(id, fil);
+    const n = { id, dag, p: S.valgt, tekst, bilde: !!fil, av: av(), tid: new Date().toISOString() };
+    await leggTil("sjef/notater.json", n, `notat ${dag}`);
+    S.notater.push(n); teg();
+  });
+}
+async function lastOppBilde(id, fil) {
+  const bm = await createImageBitmap(fil);
+  const f = Math.min(1, 1400 / Math.max(bm.width, bm.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bm.width * f); c.height = Math.round(bm.height * f);
+  c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height);
+  const b64 = c.toDataURL("image/jpeg", 0.8).split(",")[1];
+  await skrivFil(`sjef/bilder/${id}.jpg`, b64, null, `bilde ${id}`);
+}
+
+if (cfg) last(); else teg();
+</script>
+</body>
+</html>
