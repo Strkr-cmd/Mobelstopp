@@ -62,7 +62,7 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:5px 6px;b
 const LS = "mobelstopp_sjef_v1";
 let cfg = null;
 try { cfg = JSON.parse(localStorage.getItem(LS) || "null"); } catch (e) {}
-const S = { linjer: {}, prosjekter: [], svar: {}, forslag: [], notater: [], sjefPros: [], bilderA: [], rapport: null, valgt: null, feil: "", laster: false, bilder: {} };
+const S = { linjer: {}, prosjekter: [], svar: {}, forslag: [], notater: [], sjefPros: [], bilderA: [], notaterA: [], rapport: null, valgt: null, feil: "", laster: false, bilder: {} };
 
 const $ = s => document.querySelector(s);
 const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -117,12 +117,12 @@ async function leggTil(sti, obj, msg) {
 async function last() {
   S.laster = true; S.feil = ""; teg();
   try {
-    const [l, p, sv, f, n, sp, ba] = await Promise.all([
+    const [l, p, sv, f, n, sp, ba, na] = await Promise.all([
       les("ansatt/linjer.json", {}), les("ansatt/prosjekter.json", []), les("ansatt/svar.json", {}),
-      les("sjef/forslag.json", []), les("sjef/notater.json", []), les("sjef/prosjekter.json", []), les("ansatt/bilder.json", []),
+      les("sjef/forslag.json", []), les("sjef/notater.json", []), les("sjef/prosjekter.json", []), les("ansatt/bilder.json", []), les("ansatt/prosjektnotater.json", []),
     ]);
     S.linjer = l.data || {}; S.prosjekter = p.data || []; S.svar = sv.data || {};
-    S.forslag = f.data || []; S.notater = n.data || []; S.sjefPros = sp.data || []; S.bilderA = Array.isArray(ba.data) ? ba.data : [];
+    S.forslag = f.data || []; S.notater = n.data || []; S.sjefPros = sp.data || []; S.bilderA = Array.isArray(ba.data) ? ba.data : []; S.notaterA = Array.isArray(na.data) ? na.data : [];
   } catch (e) { S.feil = e.message || String(e); }
   S.laster = false; teg();
 }
@@ -210,7 +210,7 @@ function prosjektSide(navn) {
   if (!ks.length) h += '<div class="mu">Ingen timer ennå.</div>';
   ks.forEach(k => { const x = d.under[k]; h += `<div style="margin-top:8px"><div class="rad"><span>${esc(k)}</span><span><b>${fmt(x.min)}</b> <span class="mu">${x.dager.size} dag${x.dager.size === 1 ? "" : "er"}</span></span></div><div class="stolpe" style="width:${(x.min / maks) * 100}%"></div></div>`; });
   h += "</div>";
-  const alleDager = new Set([...Object.keys(d.dager), ...S.bilderA.filter(b => b.p === navn).map(b => b.dag), ...S.notater.filter(n => n.p === navn).map(n => n.dag), ...S.forslag.filter(f => f.p === navn && venter(f)).map(f => f.dag)]);
+  const alleDager = new Set([...Object.keys(d.dager), ...S.bilderA.filter(b => b.p === navn).map(b => b.dag), ...S.notaterA.filter(n => n.p === navn).map(n => n.dag), ...S.notater.filter(n => n.p === navn).map(n => n.dag), ...S.forslag.filter(f => f.p === navn && venter(f)).map(f => f.dag)]);
   h += '<div class="rad" style="margin-top:14px"><b>Dag for dag</b><button class="lys liten" id="nyDag">+ Legg til dag</button></div>';
   [...alleDager].sort().reverse().forEach(dg => {
     const ls = d.dager[dg] || [];
@@ -226,7 +226,8 @@ function prosjektSide(navn) {
     S.forslag.filter(f => f.p === navn && f.dag === dg && f.type === "ny" && venter(f)).forEach(f => { h += `<div class="linje"><div>${esc(f.u || "Uten underkategori")} · ${fmt(f.til)} <span class="merke m-venter">ny linje venter</span></div></div>`; });
     S.forslag.filter(f => f.p === navn && f.dag === dg && S.svar[f.id] && S.svar[f.id].status === "avslått").forEach(f => { h += `<div class="mu">Avslått forslag: ${f.type === "ny" ? "ny linje" : f.type === "slett" ? "sletting" : fmt(f.fra) + " → " + fmt(f.til)}</div>`; });
     const ab = S.bilderA.filter(b => b.p === navn && b.dag === dg);
-    if (ab.length) h += '<div class="bilder">' + ab.map(b => `<figure><img data-abilde="${esc(b.id)}" alt="">${b.u ? `<figcaption>${esc(b.u)} · ${esc(b.av || "")}</figcaption>` : ""}</figure>`).join("") + "</div>";
+    if (ab.length) h += '<div class="bilder">' + ab.map(b => `<figure><img data-abilde="${esc(b.id)}" alt=""><figcaption>${esc([b.u, b.av].filter(Boolean).join(" · "))}${b.k ? `<br><span style="color:var(--tx)">${esc(b.k)}</span>` : ""}</figcaption></figure>`).join("") + "</div>";
+    S.notaterA.filter(n => n.p === navn && n.dag === dg).forEach(n => { h += `<div class="notat">${esc(n.tekst)}<div class="mu">${esc(n.av || "")}</div></div>`; });
     S.notater.filter(n => n.p === navn && n.dag === dg).forEach(n => { h += `<div class="notat">${esc(n.tekst)}<div class="mu">${esc(n.av || "sjef")}</div>${n.bilde ? `<img data-bilde="${esc(n.id)}" alt="">` : ""}</div>`; });
     h += `<div class="knapper"><button class="lys liten" data-ny="${dg}">+ Linje</button><button class="lys liten" data-not="${dg}">+ Notat/bilde</button></div></div>`;
   });
@@ -276,16 +277,17 @@ function rapportSide(navn) {
   const dagBlokk = (filterAv) => {
     let o = "";
     const alle = new Set([...dg]);
+    if (R.notater) S.notaterA.filter(n => n.p === navn && (!R.fra || n.dag >= R.fra) && (!R.til || n.dag <= R.til) && (!filterAv || (n.av || "") === filterAv)).forEach(n => alle.add(n.dag));
     if (R.bilder) S.bilderA.filter(b => b.p === navn && (!R.fra || b.dag >= R.fra) && (!R.til || b.dag <= R.til) && (!filterAv || (b.av || "") === filterAv)).forEach(b => alle.add(b.dag));
     [...alle].sort().forEach(dgd => {
       const ls = (d.dager[dgd] || []).filter(l => !filterAv || (l.av || "Ukjent") === filterAv);
       const bs = R.bilder ? S.bilderA.filter(b => b.p === navn && b.dag === dgd && (!filterAv || (b.av || "") === filterAv)) : [];
-      const ns = R.notater && !filterAv ? S.notater.filter(n => n.p === navn && n.dag === dgd) : [];
+      const ns = R.notater ? S.notaterA.filter(n => n.p === navn && n.dag === dgd && (!filterAv || (n.av || "") === filterAv)).concat(!filterAv ? S.notater.filter(n => n.p === navn && n.dag === dgd) : []) : [];
       if (!ls.length && !bs.length && !ns.length) return;
       o += `<div class="kort"><div class="dag"><span>${dato(dgd)}</span><span>${fmt(ls.reduce((t, l) => t + l.min, 0))}</span></div>`;
       ls.forEach(l => { o += `<div class="linje"><div>${esc(l.u || "Uten underkategori")}${l.b ? ' <span class="mu">· ' + esc(l.b) + "</span>" : ""}${filterAv ? "" : `<span class="person">${esc(l.av || "Ukjent")}</span>`}</div><b>${fmt(l.min)}</b></div>`; });
       ns.forEach(n => { o += `<div class="notat">${esc(n.tekst)}<div class="mu">${esc(n.av || "sjef")}</div>${R.bilder && n.bilde ? `<img data-bilde="${esc(n.id)}" alt="" style="max-width:260px">` : ""}</div>`; });
-      if (bs.length) o += '<div class="bilder">' + bs.map(b => `<figure><img data-abilde="${esc(b.id)}" alt="">${b.u ? `<figcaption>${esc(b.u)}</figcaption>` : ""}</figure>`).join("") + "</div>";
+      if (bs.length) o += '<div class="bilder">' + bs.map(b => `<figure><img data-abilde="${esc(b.id)}" alt=""><figcaption>${esc(b.u || "")}${b.k ? `<br><span style="color:var(--tx)">${esc(b.k)}</span>` : ""}</figcaption></figure>`).join("") + "</div>";
       o += "</div>";
     });
     return o;

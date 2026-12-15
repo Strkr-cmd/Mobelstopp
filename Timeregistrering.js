@@ -811,17 +811,18 @@ function byggPdf(dager, c, modus) {
           y += 11.5;
         }
         const bs = [];
-        for (const b64 of dg.bilder || []) {
+        for (const it of dg.bilder || []) {
+          const b64 = typeof it === "string" ? it : it.b;
           const bin = b64Bin(b64);
           const info = jpegInfo(bin);
           if (!info) continue;
           const f = Math.min(200 / info.w, 150 / info.h, 1.5);
-          bs.push({ bin, info, w: info.w * f, h: info.h * f });
+          bs.push({ bin, info, w: info.w * f, h: info.h * f, kl: typeof it === "string" || !it.k ? [] : bryt(it.k, 42).slice(0, 6) });
         }
         if (bs.length) y += 4;
         for (let k = 0; k < bs.length; k += 2) {
           const rad2 = bs.slice(k, k + 2);
-          const radH = Math.max(...rad2.map(b => b.h));
+          const radH = Math.max(...rad2.map(b => b.h + b.kl.length * 10));
           ny(radH + 6, pr);
           rad2.forEach((b, j2) => {
             const idx = bildeObj.length;
@@ -829,6 +830,7 @@ function byggPdf(dager, c, modus) {
             const x = ML + 6 + j2 * 215;
             ops.push(`q ${b.w.toFixed(1)} 0 0 ${b.h.toFixed(1)} ${x.toFixed(1)} ${(H - y - b.h).toFixed(1)} cm /Im${idx} Do Q`);
             ops.bilder.push(idx);
+            b.kl.forEach((l, li) => tekst(x, y + b.h + 9 + li * 10, l, 8.5, false, "0.3 g"));
           });
           y += radH + 6;
         }
@@ -879,16 +881,17 @@ function byggPdf(dager, c, modus) {
       }
       y += 6;
       const bs = [];
-      for (const b64 of v.bilder || []) {
+      for (const it of v.bilder || []) {
+        const b64 = typeof it === "string" ? it : it.b;
         const bin = b64Bin(b64);
         const info = jpegInfo(bin);
         if (!info) continue;
         const f = Math.min(250 / info.w, 300 / info.h, 1.5);
-        bs.push({ bin, info, w: info.w * f, h: info.h * f });
+        bs.push({ bin, info, w: info.w * f, h: info.h * f, kl: typeof it === "string" || !it.k ? [] : bryt(it.k, 50).slice(0, 6) });
       }
       for (let k = 0; k < bs.length; k += 2) {
         const rad2 = bs.slice(k, k + 2);
-        const radH = Math.max(...rad2.map(b => b.h));
+        const radH = Math.max(...rad2.map(b => b.h + b.kl.length * 10));
         if (y + radH > H - 50) nySide();
         rad2.forEach((b, j) => {
           const idx = bildeObj.length;
@@ -896,6 +899,7 @@ function byggPdf(dager, c, modus) {
           const x = ML + j * 265;
           ops.push(`q ${b.w.toFixed(1)} 0 0 ${b.h.toFixed(1)} ${x.toFixed(1)} ${(H - y - b.h).toFixed(1)} cm /Im${idx} Do Q`);
           ops.bilder.push(idx);
+          b.kl.forEach((l, li) => tekst(x, y + b.h + 9 + li * 10, l, 8.5, false, "0.3 g"));
         });
         y += radH + 10;
       }
@@ -1550,14 +1554,15 @@ function lagreNotater() {
 const notatNøkkel = (sted, nøk) => `${sted}|${nøk}`;
 function hentNotat(sted, nøk) {
   const n = lastNotater()[notatNøkkel(sted, nøk)];
-  return { tekst: (n && n.tekst) || "", bilder: (n && n.bilder) || [] };
+  return { tekst: (n && n.tekst) || "", bilder: (n && n.bilder) || [], pnotater: (n && n.pnotater) || [] };
 }
 function settNotat(sted, nøk, n) {
   const k = notatNøkkel(sted, nøk);
-  if (!n.tekst && !n.bilder.length) delete lastNotater()[k];
+  if (!n.tekst && !n.bilder.length && !(n.pnotater && n.pnotater.length)) delete lastNotater()[k];
   else lastNotater()[k] = n;
   lagreNotater();
 }
+const notatTekstAlle = n => [n.tekst, ...(n.pnotater || []).map(t => `${t.p}: ${t.t}`)].filter(Boolean).join("\n");
 const bildeSti = (id, tum) => fm.joinPath(NOTATDIR(), id + (tum ? "_t" : "") + ".jpg");
 
 // Skalerer ned og tegner på nytt (normaliserer også rotasjon)
@@ -1605,21 +1610,25 @@ async function velgBildeProsjekt(sted, nøk) {
 async function leggTilBilde(sted, nøk, kilde) {
   const pu = await velgBildeProsjekt(sted, nøk);
   if (!pu) return false;
+  return !!(await leggTilBildeMed(sted, nøk, kilde, pu));
+}
+// Henter bildet (kamera eller bibliotek) og knytter det til prosjektet. Returnerer id eller null.
+async function leggTilBildeMed(sted, nøk, kilde, pu) {
   let img = null;
   try {
     img = kilde === "kamera" ? await Photos.fromCamera() : await Photos.fromLibrary();
   } catch (e) {
     img = null;
   }
-  if (!img) return false;
+  if (!img) return null;
   if (!fm.fileExists(NOTATDIR())) fm.createDirectory(NOTATDIR(), true);
   const id = "b" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
   fm.write(bildeSti(id, false), Data.fromJPEG(skalerBilde(img, 1000), 0.8));
-  fm.write(bildeSti(id, true), Data.fromJPEG(skalerBilde(img, 240), 0.7));
+  fm.write(bildeSti(id, true), Data.fromJPEG(skalerBilde(img, 360), 0.7));
   const n = hentNotat(sted, nøk);
-  n.bilder.push({ id, p: pu.p, u: pu.u });
+  n.bilder.push({ id, p: pu.p, u: pu.u, k: "" });
   settNotat(sted, nøk, n);
-  return true;
+  return id;
 }
 
 function fjernBilde(sted, nøk, i) {
@@ -2529,7 +2538,7 @@ async function slettDag(sted, nøk, iTidslinje) {
   const deler = [];
   if (reg.start || reg.slutt || reg.lunsj !== null) deler.push("manuelle tider");
   if (reg.linjer.length) deler.push(`${reg.linjer.length} prosjektlinje${reg.linjer.length === 1 ? "" : "r"}`);
-  if (n.tekst) deler.push("notat");
+  if (n.tekst || n.pnotater.length) deler.push("notat");
   if (n.bilder.length) deler.push(`${n.bilder.length} bilde${n.bilder.length === 1 ? "" : "r"}`);
   if (ak && ak.sted === sted && ak.nøk === nøk) deler.push("pågående prosjekt");
   const a = new Alert();
@@ -2552,7 +2561,11 @@ async function slettDag(sted, nøk, iTidslinje) {
   dbg(`dag slettet: ${sted} ${nøk}`);
   return true;
 }
+// Nytt: én samlet dagsside i stedet for menyer
 async function dagMeny(sted, nøk) {
+  await dagsside(sted, nøk, null, null);
+}
+async function dagMenyGammel(sted, nøk) {
   for (;;) {
     const d = dagStub(sted, nøk);
     const reg = hentReg(sted, nøk);
@@ -2698,7 +2711,7 @@ async function prosjektRapportDialog(sted, innst, per) {
   }
   const bq = new Alert();
   bq.title = "Notater og bilder";
-  bq.message = "Dagens notat tas med for dager med prosjekttid. Bilder gjør PDF-en større.";
+  bq.message = "Notater og bilder som hører til prosjektet tas med, også kommentarene til bildene. Bilder gjør PDF-en større.";
   bq.addAction("Med notater og bilder");
   bq.addAction("Med notater, uten bilder");
   bq.addAction("Bare timer og datoer");
@@ -2707,7 +2720,7 @@ async function prosjektRapportDialog(sted, innst, per) {
   data.forEach(pr =>
     pr.dagDetalj.forEach(dg => {
       const n = hentNotat(sted, dg.nøk);
-      dg.tekst = bv <= 1 ? [n.tekst, ...sjefNotater(dg.nøk, pr.navn).map(x => "Sjef: " + x.tekst)].filter(Boolean).join("\n") : "";
+      dg.tekst = bv <= 1 ? [...n.pnotater.filter(t => t.p === pr.navn).map(t => t.t), ...sjefNotater(dg.nøk, pr.navn).map(x => "Sjef: " + x.tekst)].filter(Boolean).join("\n") : "";
       const sjefB = bv === 0 ? sjefNotater(dg.nøk, pr.navn).filter(x => x.bilde).map(x => sjefBildeB64(x.id)).filter(Boolean) : [];
       dg.bilder =
         bv === 0
@@ -2715,7 +2728,7 @@ async function prosjektRapportDialog(sted, innst, per) {
               .filter(b => b.p === pr.navn && (!valgtUnder || !b.u || valgtUnder.includes(b.u)))
               .map(b => {
                 try {
-                  return fm.read(bildeSti(b.id, false)).toBase64String();
+                  return { b: fm.read(bildeSti(b.id, false)).toBase64String(), k: [b.u, b.k].filter(Boolean).join(": ") };
                 } catch (e) {
                   return null;
                 }
@@ -2773,7 +2786,7 @@ async function forside(innst, sted) {
     if (t === "inn") await stempleInn(sted);
     else if (t === "ut") await stempleUt(sted);
     else if (t === "bytt") await byttProsjekt(sted);
-    else if (t === "notat") await redigerNotat(sted, dagStub(sted, nøk));
+    else if (t === "notat") await dagsside(sted, nøk, null, null);
     else if (t === "reg") await registreringMeny(sted, nøk);
     else if (t === "rapporter") {
       if ((await rapportMeny(innst, sted)) === "tidslinje") return "tidslinje";
@@ -2800,7 +2813,7 @@ async function registreringMeny(sted, nøk) {
     const t = valg[v][1];
     if (t === "inn") await stempleInn(sted);
     else if (t === "ut") await stempleUt(sted);
-    else if (t === "tid") await rapportDialog(sted, dagStub(sted, nøk));
+    else if (t === "tid") await dagsside(sted, nøk, null, null);
     else if (t === "andre") await andreDager(sted);
     else if (t === "prosjekter") await prosjekterMeny();
   }
@@ -2863,8 +2876,8 @@ function forsideData(sted, innst) {
         info: pt ? `Prosjekttid ${tidTekst(pt)}` : r.lunsj !== null ? `Lunsj ${r.lunsj} min` : "Manuell registrering",
         timer,
         linjer: r.linjer.map(linjeTekst).concat(sjefNotater(nøk).map(x => "Sjef: " + x.tekst)),
-        notat: n.tekst,
-        antallNotat: (n.tekst ? 1 : 0) + n.bilder.length,
+        notat: notatTekstAlle(n),
+        antallNotat: (n.tekst ? 1 : 0) + n.pnotater.length + n.bilder.length,
       };
     });
   return {
@@ -2931,6 +2944,378 @@ async function kjørHandling(innst, o) {
   return true;
 }
 // ==== MANUELL REGISTRERING, PROSJEKT OG STEMPLING SLUTT
+
+// ===== Dagsside: tider, prosjekttid, bilder med kommentar og prosjektnotater på én side =====
+const DAGSIDE_CSS = `
+.ds h1{font-size:26px;margin:0 0 2px}
+.ds .sub{color:var(--mut);margin:0 0 12px}
+.kort2{background:var(--kort);border-radius:14px;padding:12px;margin:0 0 12px}
+.kort2 h3{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--mut);letter-spacing:.05em;text-transform:uppercase}
+.rad2{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.tidg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tidg label{font-size:12px;color:var(--mut);display:block;margin-bottom:2px}
+input[type=time],input[type=text],textarea,select{font:inherit;width:100%;padding:9px 10px;border:0;border-radius:10px;background:var(--grå);color:var(--fg);-webkit-user-select:text;user-select:text;min-height:40px}
+textarea{min-height:68px;resize:none}
+.ch{display:inline-block;padding:6px 11px;border-radius:14px;background:var(--grå);font-size:14px;margin:0 6px 6px 0}
+.ch.på{background:var(--acc2);color:var(--acc);font-weight:600}
+.ch.ny{border:1px dashed var(--mut);background:none;color:var(--acc)}
+.sum2{margin:10px 0 0;font-size:14px;color:var(--mut)}
+.sum2 b{color:var(--fg)}.sum2 .feil{color:#ff453a;font-weight:600}
+.pg{font-weight:600;margin:10px 0 4px;display:flex;justify-content:space-between}
+.pg:first-of-type{margin-top:0}
+.lr{display:flex;justify-content:space-between;align-items:center;padding:10px;background:var(--grå);border-radius:10px;margin:0 0 5px}
+.lr small{color:var(--mut);display:block}
+.ed{background:var(--grå);border-radius:12px;padding:10px;margin:0 0 8px}
+.ed label{display:block;font-size:12px;color:var(--mut);margin:8px 0 4px}
+.sp{display:flex;align-items:center;justify-content:center;gap:12px;margin:10px 0}
+.sp .kn{width:44px;height:44px;border-radius:50%;background:var(--kort);display:flex;align-items:center;justify-content:center;font-size:24px}
+.sp b{font-size:24px;min-width:120px;text-align:center}
+.knapp2{display:block;text-align:center;padding:11px;border-radius:12px;background:var(--acc2);color:var(--acc);font-weight:600;margin:8px 0 0}
+.knapp2.r{color:#ff453a;background:none}
+.add2{border:1px dashed var(--mut);color:var(--acc);text-align:center;padding:10px;border-radius:10px;margin-top:6px}
+.gr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.th{aspect-ratio:1;border-radius:10px;background:var(--grå) center/cover;position:relative}
+.th span{position:absolute;left:4px;right:4px;bottom:4px;font-size:10px;background:#000a;color:#fff;border-radius:6px;padding:1px 5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.th i{position:absolute;right:5px;top:4px;font-style:normal;background:#000a;color:#fff;border-radius:50%;width:18px;height:18px;font-size:11px;display:flex;align-items:center;justify-content:center}
+.th.pl{display:flex;align-items:center;justify-content:center;border:1px dashed var(--mut);background:none;color:var(--acc);font-size:13px;text-align:center}
+.ark{position:fixed;left:0;right:0;bottom:0;top:60px;background:var(--bg);border-radius:18px 18px 0 0;padding:14px 14px calc(30px + env(safe-area-inset-bottom));overflow:auto;box-shadow:0 -4px 24px #0006;z-index:20}
+.ark h2{margin:0 0 10px;font-size:18px;display:flex;justify-content:space-between;text-transform:none;letter-spacing:0;color:var(--fg)}
+.ark label{display:block;margin:10px 0 4px}
+.ed .ch{background:var(--kort)}
+.ed .ch.på{background:var(--acc2)}
+.ark .stor{width:100%;aspect-ratio:4/3;border-radius:12px;background:var(--grå) center/contain no-repeat;margin-bottom:10px}
+.pnotat{background:var(--grå);border-radius:12px;padding:8px;margin:0 0 8px}
+.pnotat select{margin-bottom:6px;background:var(--kort)}
+.lite{color:var(--mut);font-size:12px;margin:6px 0 0}
+`;
+
+function byggDagsHtml(D, y) {
+  const data = JSON.stringify(D).replace(/</g, "\\u003c");
+  return String.raw`<!doctype html><html lang="nb"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>
+${OVERSIKT_CSS}
+${DAGSIDE_CSS}
+</style></head><body class="ds"><div id="app"></div><div id="ark"></div>
+<script>
+var D = ${data};
+var Y0 = ${Math.max(0, Math.round(y || 0))};
+var T = D.tider, L = D.linjer, B = D.bilder, N = D.pnotater, DN = D.dagnotat;
+var ed = -1, nyP = false, nyU = false, bOpen = D.åpne || null, nb = null, slettKlar = "";
+function esc(t){return String(t==null?"":t).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function tilMin(s){var m=/^(\d{1,2}):(\d{2})$/.exec(String(s||""));if(!m)return null;var t=+m[1]*60+ +m[2];return t<1440?t:null}
+function tt(m){m=Math.round(m);var neg=m<0;m=Math.abs(m);var h=Math.floor(m/60),r=m%60;var s=h&&r?h+" t "+r+" min":h?h+" t":r+" min";return (neg?"-":"")+s}
+function effStart(){return T.start!==null&&T.start!==undefined?T.start:D.std.start}
+function effSlutt(){return T.slutt!==null&&T.slutt!==undefined?T.slutt:D.std.slutt}
+function effLunsj(){return T.lunsj!==null&&T.lunsj!==undefined?T.lunsj:D.std.lunsj}
+function endret(){return T.start!=null||T.slutt!=null||T.lunsj!=null}
+function total(){
+  var a=tilMin(effStart()),b=tilMin(effSlutt());
+  if(a!==null&&b!==null&&b>a&&(endret()||!D.std.total)) return Math.max(0,b-a-(effLunsj()||0));
+  return D.std.total||0;
+}
+function fordelt(utenIx){var s=0;L.forEach(function(l,i){if(i!==utenIx)s+=l.min});return s}
+function pNavn(){var a=[];D.prosjekter.forEach(function(p){a.push(p.navn)});return a}
+function underFor(p){
+  var u=[];var x=D.prosjekter.filter(function(q){return q.navn===p})[0];
+  if(x&&x.under)x.under.forEach(function(n){if(u.indexOf(n)<0)u.push(n)});
+  L.concat(B).forEach(function(l){if(l.p===p&&l.u&&u.indexOf(l.u)<0)u.push(l.u)});
+  return u;
+}
+function sistP(){return L.length?L[L.length-1].p:(D.sistP||(D.prosjekter[0]&&D.prosjekter[0].navn)||"")}
+function leggP(navn){if(navn&&!D.prosjekter.some(function(p){return p.navn===navn}))D.prosjekter.unshift({navn:navn,under:[]})}
+function leggU(p,u){if(!u)return;leggP(p);var x=D.prosjekter.filter(function(q){return q.navn===p})[0];if(x.under.indexOf(u)<0)x.under.push(u)}
+var tim=null;
+function nav(u){(window.__nav||function(x){location.href=x})(u)}
+function snap(){return {tider:T,linjer:L,bilder:B,pnotater:N,dagnotat:DN}}
+function lagre(){clearTimeout(tim);tim=setTimeout(function(){nav("tidpaasted://lagre?d="+encodeURIComponent(JSON.stringify(snap()))+"&y="+Math.round(window.scrollY)+"&t="+Date.now())},450)}
+function handling(type,ekstra){clearTimeout(tim);var o=snap();o.x=ekstra||{};nav("tidpaasted://"+type+"?d="+encodeURIComponent(JSON.stringify(o))+"&y="+Math.round(window.scrollY)+"&t="+Date.now())}
+function chips(liste,valgt,att,nyAtt){
+  var h="";liste.forEach(function(n){h+='<span class="ch'+(n===valgt?' på':'')+'" '+att+'="'+esc(n)+'">'+esc(n)+'</span>'});
+  if(nyAtt)h+='<span class="ch ny" '+nyAtt+'>+ Ny</span>';return h;
+}
+function oppdaterSum(){
+  var el=document.getElementById("sum");if(!el)return;
+  var t=total(),f=fordelt(-1),igjen=t-f;
+  el.innerHTML="Timer <b>"+tt(t)+"</b> · fordelt <b>"+tt(f)+"</b> · "+(igjen<0?'<span class="feil">for mye: '+tt(-igjen)+'</span>':'ikke fordelt <b>'+tt(igjen)+'</b>');
+}
+function render(){
+  var h='<h1>'+esc(D.tittel)+'</h1><p class="sub">'+esc(D.sted)+'</p>';
+  // Tider
+  h+='<div class="kort2"><h3>Tider</h3><div class="tidg"><div><label>Inn</label><input type="time" id="ts" value="'+esc(effStart())+'"></div><div><label>Ut</label><input type="time" id="tu" value="'+esc(effSlutt())+'"></div></div>';
+  h+='<div style="margin-top:8px"><label style="font-size:12px;color:var(--mut)">Lunsj</label><div style="margin-top:4px">';
+  [0,15,30,45,60].forEach(function(m){h+='<span class="ch'+(effLunsj()===m?' på':'')+'" data-l="'+m+'">'+(m?m+' min':'Ingen')+'</span>'});
+  h+='</div></div>';
+  if(endret())h+='<div class="lite" data-tl="1" style="color:var(--acc)">Tilbake til tidslinjens tider</div>';
+  else if(D.harTl)h+='<div class="lite">Tidene kommer fra tidslinjen. Endrer du dem, blir de manuelle.</div>';
+  h+='<div class="sum2" id="sum"></div></div>';
+  // Prosjekter
+  h+='<div class="kort2"><h3>Prosjekttid</h3>';
+  var rek=[],seen={};L.forEach(function(l,i){if(!seen[l.p]){seen[l.p]=1;rek.push(l.p)}});
+  rek.forEach(function(p){
+    var sum=0;L.forEach(function(l){if(l.p===p)sum+=l.min});
+    h+='<div class="pg"><span>'+esc(p)+'</span><span>'+tt(sum)+'</span></div>';
+    L.forEach(function(l,i){
+      if(l.p!==p)return;
+      h+='<div class="lr" data-e="'+i+'"><span>'+esc(l.u||"Uten underkategori")+(l.b?'<small>'+esc(l.b)+'</small>':'')+(l.just?'<small>justert av '+esc(l.just.av||"sjef")+', var '+tt(l.just.var)+'</small>':'')+(l.fraSjef?'<small>lagt til av '+esc(l.fraSjef===true?"sjef":l.fraSjef)+'</small>':'')+'</span><span>'+tt(l.min)+' ›</span></div>';
+      if(ed===i)h+=linjeEd(i);
+    });
+  });
+  if(ed===L.length)h+=linjeEd(L.length);
+  h+='<div class="add2" data-ny="1">+ Legg til tid</div></div>';
+  // Bilder
+  h+='<div class="kort2"><h3>Bilder</h3><div class="gr">';
+  B.forEach(function(b,i){
+    h+='<div class="th" data-b="'+i+'" style="background-image:url('+(D.thumbs[b.id]?"'"+D.thumbs[b.id]+"'":"none")+')"><span>'+esc(b.p+(b.u?" › "+b.u:""))+'</span>'+(b.k?'<i>✎</i>':'')+'</div>';
+  });
+  h+='<div class="th pl" data-nb="1">+ Bilde</div></div></div>';
+  // Prosjektnotater
+  h+='<div class="kort2"><h3>Notater til prosjekt</h3>';
+  N.forEach(function(n,i){
+    h+='<div class="pnotat"><select data-np="'+i+'">'+pNavn().map(function(p){return '<option'+(p===n.p?' selected':'')+'>'+esc(p)+'</option>'}).join("")+'</select><textarea data-nt="'+i+'" placeholder="Skriv notat om prosjektet …">'+esc(n.t)+'</textarea><div class="knapp2 r" data-nd="'+i+'" style="margin:0">'+(slettKlar==="n"+i?"Trykk igjen for å slette":"Slett notat")+'</div></div>';
+  });
+  h+='<div class="add2" data-nn="1">+ Notat</div><div class="lite">Prosjektnotater og bilder kan deles med sjef.</div></div>';
+  // Privat
+  h+='<div class="kort2"><h3>Privat dagsnotat</h3><textarea id="dn" placeholder="Bare for deg. Deles ikke med sjef.">'+esc(DN)+'</textarea></div>';
+  h+='<div class="knapp2 r" data-sd="1">Slett dagen …</div>';
+  document.getElementById("app").innerHTML=h;
+  oppdaterSum();
+  tegnArk();
+}
+function linjeEd(i){
+  var l=L[i]||{p:sistP(),u:"",b:"",min:0};
+  var h='<div class="ed"><label>Prosjekt</label>'+chips(pNavn(),l.p,"data-ep",'data-enyp="1"');
+  if(nyP)h+='<input type="text" id="nyp" placeholder="Navn på nytt prosjekt">';
+  h+='<label>Underkategori</label>'+chips(underFor(l.p),l.u,"data-eu",'data-enyu="1"')+'<span class="ch'+(!l.u?' på':'')+'" data-eu="">Ingen</span>';
+  if(nyU)h+='<input type="text" id="nyu" placeholder="Ny underkategori, f.eks. Trekke">';
+  h+='<div class="sp"><div class="kn" data-st="-5">−</div><b>'+tt(l.min)+'</b><div class="kn" data-st="5">+</div></div>';
+  h+='<div style="text-align:center"><span class="ch" data-st="15">+15 min</span><span class="ch" data-st="60">+1 t</span><span class="ch" data-st="-15">−15 min</span><span class="ch" data-rest="1">Fyll resten</span></div>';
+  h+='<label>Beskrivelse</label><input type="text" id="eb" value="'+esc(l.b||"")+'" placeholder="f.eks. sy trekk">';
+  h+='<div class="knapp2" data-ok="1">Ferdig</div>';
+  if(i<L.length)h+='<div class="knapp2 r" data-ld="'+i+'">'+(slettKlar==="l"+i?"Trykk igjen for å slette":"Slett linjen")+'</div>';
+  return h+'</div>';
+}
+function tegnArk(){
+  var a=document.getElementById("ark"),h="";
+  if(nb){
+    h='<div class="ark"><h2><span>Nytt bilde</span><span style="color:var(--acc)" data-lukk="1">Lukk</span></h2><label class="lite">Hører til prosjekt</label>'+chips(pNavn(),nb.p,"data-nbp",'data-nbnyp="1"');
+    if(nb.nyp)h+='<input type="text" id="nbnyp" placeholder="Navn på nytt prosjekt" value="">';
+    h+='<label class="lite">Underkategori (valgfritt)</label>'+chips(underFor(nb.p),nb.u,"data-nbu")+'<span class="ch'+(!nb.u?' på':'')+'" data-nbu="">Ingen</span>';
+    h+='<div class="knapp2" data-kam="kamera">Ta bilde</div><div class="knapp2" data-kam="bibl">Velg fra bibliotek</div></div>';
+  } else if(bOpen!==null&&B[bOpen]){
+    var b=B[bOpen];
+    h='<div class="ark"><h2><span>Bilde</span><span style="color:var(--acc)" data-lukk="1">Ferdig</span></h2><div class="stor" style="background-image:url('+(D.thumbs[b.id]?"'"+D.thumbs[b.id]+"'":"none")+')"></div>';
+    h+='<div class="knapp2" data-vis="1" style="margin:0 0 10px">Vis i full størrelse</div><label class="lite">Kommentar (f.eks. forklar teknikken)</label><textarea id="bk" placeholder="Skriv kommentar til bildet …">'+esc(b.k||"")+'</textarea>';
+    h+='<label class="lite">Hører til prosjekt</label>'+chips(pNavn(),b.p,"data-bp");
+    h+='<label class="lite">Underkategori</label>'+chips(underFor(b.p),b.u,"data-bu")+'<span class="ch'+(!b.u?' på':'')+'" data-bu="">Ingen</span>';
+    h+='<div class="knapp2 r" data-bd="1">'+(slettKlar==="b"?"Trykk igjen for å slette bildet":"Slett bilde")+'</div></div>';
+  }
+  a.innerHTML=h;
+}
+function tid(v){return v&&tilMin(v)!==null?v:null}
+document.addEventListener("click",function(e){
+  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam]");
+  if(!t)return;
+  var d=t.dataset, l=ed>=0?(L[ed]||null):null;
+  if(d.l!==undefined){T.lunsj=+d.l}
+  else if(d.tl!==undefined){T.start=null;T.slutt=null;T.lunsj=null;handling("tilbake");return}
+  else if(d.e!==undefined){ed=(ed===+d.e)?-1:+d.e;nyP=false;nyU=false;slettKlar=""}
+  else if(d.ny!==undefined){L.push({p:sistP(),u:"",b:"",min:0});ed=L.length-1;nyP=false;nyU=false;slettKlar="";
+    L[ed].min=Math.max(0,total()-fordelt(ed))||15}
+  else if(d.ok!==undefined){if(l&&l.min<=0)L.splice(ed,1);ed=-1;nyP=false;nyU=false}
+  else if(d.ep!==undefined&&l){l.p=d.ep;if(underFor(l.p).indexOf(l.u)<0)l.u=""}
+  else if(d.eu!==undefined&&l){l.u=d.eu}
+  else if(d.enyp!==undefined){nyP=!nyP}
+  else if(d.enyu!==undefined){nyU=!nyU}
+  else if(d.st!==undefined&&l){l.min=Math.max(0,l.min+ +d.st)}
+  else if(d.rest!==undefined&&l){l.min=Math.max(0,total()-fordelt(ed))}
+  else if(d.ld!==undefined){if(slettKlar==="l"+d.ld){L.splice(+d.ld,1);ed=-1;slettKlar=""}else{slettKlar="l"+d.ld;render();return}}
+  else if(d.b!==undefined){bOpen=+d.b;slettKlar=""}
+  else if(d.nb!==undefined){nb={p:sistP(),u:"",nyp:false}}
+  else if(d.nn!==undefined){N.push({id:"n"+Date.now().toString(36),p:sistP(),t:""})}
+  else if(d.nd!==undefined){if(slettKlar==="n"+d.nd){N.splice(+d.nd,1);slettKlar=""}else{slettKlar="n"+d.nd;render();return}}
+  else if(d.sd!==undefined){handling("slettdag");return}
+  else if(d.lukk!==undefined){nb=null;bOpen=null;slettKlar=""}
+  else if(d.bp!==undefined&&bOpen!==null){B[bOpen].p=d.bp;if(underFor(d.bp).indexOf(B[bOpen].u)<0)B[bOpen].u=""}
+  else if(d.bu!==undefined&&bOpen!==null){B[bOpen].u=d.bu}
+  else if(d.vis!==undefined&&bOpen!==null){handling("stor",{id:B[bOpen].id});return}
+  else if(d.bd!==undefined&&bOpen!==null){if(slettKlar==="b"){B.splice(bOpen,1);bOpen=null;slettKlar=""}else{slettKlar="b";render();return}}
+  else if(d.nbp!==undefined&&nb){nb.p=d.nbp;nb.u=""}
+  else if(d.nbu!==undefined&&nb){nb.u=d.nbu}
+  else if(d.nbnyp!==undefined&&nb){nb.nyp=!nb.nyp}
+  else if(d.kam!==undefined&&nb){
+    var np=document.getElementById("nbnyp");var p=nb.p;
+    if(np&&np.value.trim()){p=np.value.trim();leggP(p)}
+    if(!p){alert("Velg prosjekt først");return}
+    handling("bilde",{kilde:d.kam,p:p,u:nb.u||""});return}
+  render();lagre();
+});
+document.addEventListener("change",function(e){
+  var t=e.target;
+  if(t.id==="ts"){T.start=tid(t.value);render();lagre()}
+  else if(t.id==="tu"){T.slutt=tid(t.value);render();lagre()}
+  else if(t.dataset.np!==undefined){N[+t.dataset.np].p=t.value;lagre()}
+  else if(t.id==="nyp"&&ed>=0){var v=t.value.trim();if(v){leggP(v);L[ed].p=v;L[ed].u="";nyP=false;render();lagre()}}
+  else if(t.id==="nyu"&&ed>=0){var u=t.value.trim();if(u){leggU(L[ed].p,u);L[ed].u=u;nyU=false;render();lagre()}}
+});
+document.addEventListener("input",function(e){
+  var t=e.target;
+  if(t.id==="dn"){DN=t.value;lagre()}
+  else if(t.dataset.nt!==undefined){N[+t.dataset.nt].t=t.value;lagre()}
+  else if(t.id==="eb"&&ed>=0&&L[ed]){L[ed].b=t.value;lagre()}
+  else if(t.id==="bk"&&bOpen!==null&&B[bOpen]){B[bOpen].k=t.value;lagre()}
+});
+render();
+if(Y0)window.scrollTo(0,Y0);
+</script></body></html>`;
+}
+
+// Åpner dagssiden. init (for tidslinjedager): {start, slutt, lunsj, total} slik tidslinjen har dem. etter() kalles etter hver lagring.
+async function dagsside(sted, nøk, initFn, etter) {
+  const dato = datoFraNøkkel(nøk);
+  const tittel = `${["Søndag", "Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag"][dato.getDay()]} ${dato.getDate()}. ${["jan", "feb", "mar", "apr", "mai", "jun", "jul", "aug", "sep", "okt", "nov", "des"][dato.getMonth()]}`;
+  const std = init => {
+    if (init) return { start: init.start || "", slutt: init.slutt || "", lunsj: init.lunsj == null ? 30 : init.lunsj, total: init.total || 0 };
+    return { start: "", slutt: "", lunsj: 30, total: 0 };
+  };
+  const bygg = (y, åpne) => {
+    const init = initFn ? initFn() : null;
+    const reg = hentReg(sted, nøk);
+    const n = hentNotat(sted, nøk);
+    const prosj = lastMan().prosjekter.filter(x => !x.ferdig || reg.linjer.some(l => l.p === x.navn) || n.bilder.some(b => b.p === x.navn));
+    const D = {
+      tittel,
+      sted,
+      harTl: !!init,
+      std: std(init),
+      tider: { start: reg.start || null, slutt: reg.slutt || null, lunsj: reg.lunsj },
+      linjer: reg.linjer.map(l => Object.assign({}, l)),
+      prosjekter: prosj.map(x => ({ navn: x.navn, under: Array.isArray(x.under) ? x.under.slice() : [] })).sort((a, b) => (a.navn < b.navn ? -1 : 1)),
+      bilder: n.bilder.map(b => ({ id: b.id, p: b.p || "", u: b.u || "", k: b.k || "" })),
+      pnotater: n.pnotater.map(t => ({ id: t.id, p: t.p, t: t.t })),
+      dagnotat: n.tekst || "",
+      thumbs: {},
+      sistP: (lastMan().siste && lastMan().siste.p) || "",
+      åpne: åpne === undefined ? null : åpne,
+    };
+    if (!D.std.total && !init) {
+      const a = tilMin(reg.start);
+      const b = tilMin(reg.slutt);
+      D.std.total = a !== null && b !== null && b > a ? b - a - (reg.lunsj || 0) : 0;
+    }
+    n.bilder.forEach(b => {
+      try {
+        D.thumbs[b.id] = "data:image/jpeg;base64," + fm.read(bildeSti(b.id, true)).toBase64String();
+      } catch (e) {}
+    });
+    return byggDagsHtml(D, y);
+  };
+  const lagreTilstand = s => {
+    try {
+      const reg = hentReg(sted, nøk);
+      const ok = v => (v && tilMin(v) !== null ? v : "");
+      const t = s.tider || {};
+      reg.start = ok(t.start);
+      reg.slutt = ok(t.slutt);
+      reg.lunsj = t.lunsj === null || t.lunsj === undefined ? null : Math.max(0, Math.round(+t.lunsj) || 0);
+      reg.linjer = (s.linjer || [])
+        .map(l => Object.assign({}, l, { p: String(l.p || "").trim(), u: String(l.u || "").trim(), b: String(l.b || "").trim(), min: Math.round(+l.min) || 0 }))
+        .filter(l => l.p && l.min > 0);
+      const gml = hentNotat(sted, nøk);
+      const bilder = (s.bilder || []).filter(b => b && b.id).map(b => ({ id: b.id, p: String(b.p || "").trim(), u: String(b.u || "").trim(), k: String(b.k || "").trim() }));
+      gml.bilder.forEach(b => {
+        if (!bilder.some(x => x.id === b.id))
+          [false, true].forEach(tum => {
+            try {
+              fm.remove(bildeSti(b.id, tum));
+            } catch (e) {}
+          });
+      });
+      const pnotater = (s.pnotater || []).filter(x => x && String(x.t || "").trim()).map(x => ({ id: x.id, p: x.p, t: String(x.t).trim() }));
+      // Prosjekter og underkategorier som er brukt huskes (uten å endre «samme som sist»)
+      const m = lastMan();
+      const siste = m.siste;
+      const bruk = (p, u) => p && noterProsjekt(p, u || "");
+      reg.linjer.forEach(l => bruk(l.p, l.u));
+      bilder.forEach(b => bruk(b.p, b.u));
+      pnotater.forEach(x => bruk(x.p, ""));
+      m.siste = siste;
+      settReg(sted, nøk, reg);
+      settNotat(sted, nøk, { tekst: String(s.dagnotat || "").trim(), bilder, pnotater });
+      if (etter) etter();
+      return true;
+    } catch (e) {
+      dbg("dagsside: lagring feilet: " + (e && e.message ? e.message : e));
+      return e;
+    }
+  };
+  const wv = new WebView();
+  const kø = [];
+  let opptatt = false;
+  const behandle = async t => {
+    const o = t.d;
+    const r = lagreTilstand(o);
+    if (r !== true) {
+      await melding("Kunne ikke lagre", String(r && r.message ? r.message : r));
+      return;
+    }
+    if (t.type === "lagre") return;
+    if (t.type === "tilbake") {
+      await wv.loadHTML(bygg(t.y));
+      return;
+    }
+    if (t.type === "stor") {
+      const b = hentNotat(sted, nøk).bilder.find(x => x.id === o.x.id);
+      if (b) await QuickLook.present(bildeSti(b.id, false), false);
+    } else if (t.type === "bilde") {
+      const pu = { p: o.x.p, u: o.x.u || "" };
+      const id = await leggTilBildeMed(sted, nøk, o.x.kilde, pu);
+      await wv.loadHTML(bygg(t.y, id ? hentNotat(sted, nøk).bilder.findIndex(b => b.id === id) : undefined));
+    } else if (t.type === "slettdag") {
+      await slettDag(sted, nøk, false);
+      if (etter) etter();
+      await wv.loadHTML(bygg(0));
+    }
+  };
+  const tøm = async () => {
+    if (opptatt) return;
+    opptatt = true;
+    try {
+      while (kø.length) {
+        // flere lagringer på rad: bare den siste teller
+        const t = kø.shift();
+        if (t.type === "lagre" && kø.length && kø[0].type === "lagre") continue;
+        await behandle(t);
+      }
+    } catch (e) {
+      dbg("dagsside-feil: " + (e && e.message ? e.message : e));
+    }
+    opptatt = false;
+  };
+  wv.shouldAllowRequest = req => {
+    const u = String(req.url);
+    if (u.indexOf("tidpaasted://") !== 0) return true;
+    const mt = /^tidpaasted:\/\/(\w+)/.exec(u);
+    const q = k => {
+      const r = new RegExp("[?&]" + k + "=([^&]*)").exec(u);
+      return r ? r[1] : "";
+    };
+    if (!mt) return false;
+    let d = null;
+    try {
+      d = JSON.parse(decodeURIComponent(q("d")));
+    } catch (e) {
+      dbg("dagsside: ugyldig melding " + mt[1]);
+      return false;
+    }
+    const y = parseInt(q("y"), 10) || 0;
+    kø.push({ type: mt[1], d, y });
+    if (typeof Timer !== "undefined") Timer.schedule(30, false, tøm);
+    return false;
+  };
+  await wv.loadHTML(bygg(0));
+  await wv.present(true);
+  // siste ventende lagring
+  await tøm();
+}
 
 // ==== LÅSTE PERIODER START
 // Når en periode er sendt, lagres et øyeblikksbilde i Data/laast.json: timer og tider (registrering), notater,
@@ -3487,7 +3872,20 @@ function byggBilder(innst) {
   const n = lastNotater();
   Object.keys(n).forEach(k => {
     (n[k].bilder || []).forEach(b => {
-      if (b && b.id && b.p) ut.push({ id: b.id, dag: nøkDato(k), p: b.p, u: b.u || "", av: navnAnsatt });
+      if (b && b.id && b.p) ut.push({ id: b.id, dag: nøkDato(k), p: b.p, u: b.u || "", k: b.k || "", av: navnAnsatt });
+    });
+  });
+  return ut;
+}
+// Prosjektnotater (ikke privat dagsnotat) deles på samme vilkår som bilder
+function byggProsjektNotater(innst) {
+  if (innst.synk && innst.synk.delBilder === false) return [];
+  const navnAnsatt = innst.ansatt || "Ansatt";
+  const ut = [];
+  const n = lastNotater();
+  Object.keys(n).forEach(k => {
+    (n[k].pnotater || []).forEach(t => {
+      if (t && t.id && t.p && t.t) ut.push({ id: t.id, dag: nøkDato(k), p: t.p, tekst: t.t, av: navnAnsatt });
     });
   });
   return ut;
@@ -3617,6 +4015,7 @@ async function synkNå(innst) {
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/linjer.json", JSON.stringify(d.linjer, null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/prosjekter.json", JSON.stringify(d.prosjekter, null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/bilder.json", JSON.stringify(bilder, null, 1), msg);
+    await skrivHvisEndret(innst, innst.synk.repo, "ansatt/prosjektnotater.json", JSON.stringify(byggProsjektNotater(innst), null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/svar.json", JSON.stringify(d.svar, null, 1), msg);
     await synkPrivat(innst);
     sd.sist = new Date().toISOString();
@@ -3749,7 +4148,7 @@ async function synkInnstillinger(innst) {
     a.addAction(s.aktiv ? "Slå av synk" : "Slå på synk");
     a.addAction("Synk nå");
     a.addAction("Gjenopprett fra privat repo …");
-    a.addAction(`Del prosjektbilder med sjef: ${s.delBilder === false ? "av" : "på"} – trykk for å bytte`);
+    a.addAction(`Del prosjektbilder og -notater med sjef: ${s.delBilder === false ? "av" : "på"} – trykk for å bytte`);
     const v = await sheetMedAvbryt(a, 5, "Tilbake");
     if (v < 0) return;
     if (v === 0) {
@@ -4158,12 +4557,8 @@ async function redigerDag(d, manuell, kb) {
     await kb.kart();
     return "igjen";
   });
-  leggTil("Bruk manuell registrering …", async () => {
-    await kb.manuell();
-    return "igjen";
-  });
-  leggTil("Rapport: prosjekt, notat og bilder …", async () => {
-    await kb.rapport();
+  leggTil("Tider, prosjekt, notat og bilder …", async () => {
+    await kb.dag();
     return "igjen";
   });
   if (kb.steder)
@@ -4171,18 +4566,6 @@ async function redigerDag(d, manuell, kb) {
       await kb.steder();
       return "igjen";
     });
-  leggTil(`Endre start (${hm(første.inn)})`, async () => {
-    const t = await velgKlokke(første.inn);
-    if (t) m.start = t;
-  });
-  leggTil(`Endre slutt (${hmUt(siste.ut, d.dato)})`, async () => {
-    const t = await velgKlokke(siste.ut);
-    if (t) m.slutt = t;
-  });
-  leggTil(`Endre lunsj (${d.lunsjMin} min)`, async () => {
-    const l = await velgLunsj(d.lunsjMin);
-    if (l !== null) m.lunsj = l;
-  });
   leggTil(d.hopp ? "Ta med dagen igjen" : "Ta ikke med dagen", async () => {
     m.hopp = !m.hopp;
   });
@@ -4536,7 +4919,7 @@ async function forsideVis(innst) {
       if (r.start && !r.slutt) await stempleUt(sted);
       else await stempleInn(sted);
     } else if (type === "bytt") await byttProsjekt(sted);
-    else if (type === "notat") await redigerNotat(sted, dagStub(sted, nøk || dag0()));
+    else if (type === "notat") await dagsside(sted, nøk || dag0(), null, null);
     else if (type === "reg") await registreringMeny(sted, dag0());
     else if (type === "dag") await dagMeny(sted, nøk);
     else if (type === "rapporter") {
@@ -4771,12 +5154,12 @@ async function tidslinjeØkt(innst0, lås = null) {
           dato: d.dato,
           info: `${tider} · lunsj ${d.lunsjMin} min · ${tidMs(d.timerMs)}${faktisk}`,
           linjer: linjer.map(linjeTekst),
-          tekst: ag ? n.tekst : [d.notat, n.tekst].filter(Boolean).join("\n"),
+          tekst: [ag ? "" : d.notat, ag ? "" : n.tekst, ...n.pnotater.filter(t => !filter || filter.includes(t.p)).map(t => `${t.p}: ${t.t}`)].filter(Boolean).join("\n"),
           bilder: n.bilder
             .filter(b => !filter || filter.includes(b.p))
             .map(b => {
               try {
-                return fm.read(bildeSti(b.id, false)).toBase64String();
+                return { b: fm.read(bildeSti(b.id, false)).toBase64String(), k: [b.p ? b.p + (b.u ? " › " + b.u : "") : "", b.k].filter(Boolean).join(": ") };
               } catch (e) {
                 return null;
               }
@@ -4819,7 +5202,7 @@ async function tidslinjeØkt(innst0, lås = null) {
   let S = null;
   const beregn = () => {
     dager = rå.map(d => byggDag(d, svar, Object.assign({}, regTilMan(hentReg(jobb.navn, d.nøkkel), d.dato), manuell[d.nøkkel] || {}), innst));
-    dager.forEach(d => (d.egetNotat = hentNotat(jobb.navn, d.nøkkel).tekst));
+    dager.forEach(d => (d.egetNotat = notatTekstAlle(hentNotat(jobb.navn, d.nøkkel))));
     S = sumer(dager, innst);
     lagrePeriode(jobb.navn, per, manuell, svar, false);
   };
@@ -4845,7 +5228,7 @@ async function tidslinjeØkt(innst0, lås = null) {
       låsModus: !!lås,
       notat: nøk => {
         const n = hentNotat(jobb.navn, nøk);
-        return { tekst: n.tekst, bilder: n.bilder.map(b => ({ url: tumUrl(b.id) })) };
+        return { tekst: notatTekstAlle(n), bilder: n.bilder.map(b => ({ url: tumUrl(b.id) })) };
       },
     });
   beregn();
@@ -4868,11 +5251,27 @@ async function tidslinjeØkt(innst0, lås = null) {
       }
       const r = await redigerDag(d, manuell, {
         kart: () => visRute(d, rd, alleBesøk, rute, jobb, innst),
-        manuell: async () => {
-          await manuellDialog(jobb.navn, d, rd);
-          lagManuellDag(nøk);
+        dag: async () => {
+          const etter = () => {
+            lagManuellDag(nøk);
+            beregn();
+          };
+          const initFn = () => {
+            beregn();
+            const dd = dager.find(x => x.nøkkel === nøk);
+            const r2 = rå.find(x => x.nøkkel === nøk);
+            if (!dd || !r2) return null;
+            const tl = !r2.manuellDag;
+            return {
+              start: hm(dd.rader[0].inn),
+              slutt: hm(dd.rader[dd.rader.length - 1].ut),
+              lunsj: dd.lunsjMin,
+              total: Math.round(dd.timerMs / MIN),
+              tl,
+            };
+          };
+          await dagsside(jobb.navn, nøk, initFn, etter);
         },
-        rapport: () => rapportDialog(jobb.navn, d),
         steder: async () => {
           const r = ruteFor(rd, alleBesøk, rute, jobb, innst.hjem);
           const st = r.stopp.filter(s => s.rolle === "annet");
@@ -4908,7 +5307,7 @@ async function tidslinjeØkt(innst0, lås = null) {
         await åpneDag(nøkkel);
       } else if (type === "notat") {
         const d = dager.find(x => x.nøkkel === nøkkel);
-        if (d) await redigerNotat(jobb.navn, d);
+        if (d) await åpneDag(nøkkel);
       } else if (type === "bilde") {
         const [nk, ix] = nøkkel.split("~");
         const b = hentNotat(jobb.navn, nk).bilder[parseInt(ix, 10)];
@@ -5011,7 +5410,7 @@ async function tidslinjeØkt(innst0, lås = null) {
       dager.forEach(d => {
         const n = hentNotat(jobb.navn, d.nøkkel);
         const tid = `${hm(d.rader[0].inn)}–${hmUt(d.rader[d.rader.length - 1].ut, d.dato)}`;
-        a.addAction(`${UKEDAG[d.dato.getDay()]} ${dm(d.dato)} · ${tid} · ${tidMs(d.timerMs)}${d.hopp ? " (utelatt)" : ""}${n.tekst || n.bilder.length ? " ✎" : ""}`);
+        a.addAction(`${UKEDAG[d.dato.getDay()]} ${dm(d.dato)} · ${tid} · ${tidMs(d.timerMs)}${d.hopp ? " (utelatt)" : ""}${n.tekst || n.pnotater.length || n.bilder.length ? " ✎" : ""}`);
       });
       const v = await sheetMedAvbryt(a, dager.length, "Tilbake");
       dbg(`dagvalg ${v}`);
