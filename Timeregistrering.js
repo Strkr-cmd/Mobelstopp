@@ -3232,12 +3232,20 @@ function påminnelseInfo(innst) {
   const d = datoFraNøkkel(fra);
   const frist = new Date(d.getFullYear(), d.getMonth() + 1, 0, 15, 0);
   if (dagNøkkel(new Date()) < fra) return null; // ingenting nytt å sende
+  if (innst.påminnelseHoppTil && dagNøkkel(new Date()) <= innst.påminnelseHoppTil) return null; // «ikke jobbet denne perioden»
   return { sted, fra, frist, forfalt: new Date() > frist };
 }
 const påminnelseTekst = innst => {
   const i = påminnelseInfo(innst);
   return i && i.forfalt ? `⚠ Perioden ${kortDato(i.fra)}–i dag er ikke sendt inn (frist ${kortDato(dagNøkkel(i.frist))}).` : "";
 };
+// «Har ikke jobbet denne perioden»: skjuler varselet ut inneværende måned
+async function hoppOverPåminnelse(innst) {
+  const nå = new Date();
+  innst.påminnelseHoppTil = dagNøkkel(new Date(nå.getFullYear(), nå.getMonth() + 1, 0));
+  lagreInnst(innst);
+  await planleggPåminnelse(innst);
+}
 async function planleggPåminnelse(innst) {
   try {
     if (typeof Notification === "undefined" || TESTMODUS) return;
@@ -3962,10 +3970,11 @@ async function redigerInnstillinger(innst, klynger) {
     a.addAction(`Påminnelse om innsending: ${innst.påminnelse === false ? "av" : "på"} – trykk for å bytte`);
     a.addAction("Hjelp: snarveier (stemple automatisk)");
     a.addAction("Synk med GitHub …");
+    a.addAction("Har ikke jobbet denne perioden – skjul varsel");
     a.addAction("Avbryt");
     a.addCancelAction("Ferdig");
     const v = await a.presentSheet();
-    if (v < 0 || v >= 11) return !!innst.ansatt;
+    if (v < 0 || v >= 12) return !!innst.ansatt;
     if (v === 0) await redigerPersonalia(innst);
     else if (v === 1) {
       if (klynger) await velgHjem(innst, klynger);
@@ -3987,6 +3996,10 @@ async function redigerInnstillinger(innst, klynger) {
       await planleggPåminnelse(innst);
     } else if (v === 9) await snarveiHjelp();
     else if (v === 10) await synkInnstillinger(innst);
+    else if (v === 11) {
+      await hoppOverPåminnelse(innst);
+      await melding("Varselet er skjult", "Du får ikke varsel om innsending ut denne måneden. Det kommer tilbake automatisk neste måned.");
+    }
   }
 }
 
@@ -4455,6 +4468,7 @@ async function hovedløkke(innst) {
     const antLås = alleLåsOppføringer().length;
     if (antLås) valg.push([`Innsendte perioder (${antLås})`, async () => (await låstePerioderMeny(innst), false)]);
     if (synkAktiv(innst) && ventendeForslag().length) valg.push([`Forslag fra sjef (${ventendeForslag().length})`, async () => (await forslagMeny(innst), false)]);
+    if (påminnelseTekst(innst)) valg.push(["Har ikke jobbet denne perioden – skjul varsel", async () => (await hoppOverPåminnelse(innst), false)]);
     valg.push(["Innstillinger", async () => (await redigerInnstillinger(innst, null), false)]);
     valg.push([`Testmodus: ${TESTMODUS ? "PÅ – slå av" : "av – slå på"}`, async () => (await byttTestmodus(innst), false)]);
     if (TESTMODUS) valg.push(["Nullstill testdata …", async () => (await nullstillTest(innst), false)]);
