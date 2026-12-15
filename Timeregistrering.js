@@ -1662,7 +1662,7 @@ async function redigerNotat(sted, d) {
     if (n.tekst) a.addDestructiveAction("Slett notat");
     a.addAction("Avbryt");
     a.addCancelAction("Ferdig");
-    const v = await a.presentSheet();
+    const v = await visSheet(a);
     if (v < 0) return;
     let valg = ["skriv", "bibl", "kamera"];
     if (n.bilder.length) valg.push("fjern", "endre");
@@ -2541,7 +2541,7 @@ async function slettDag(sted, nøk, iTidslinje) {
   a.addDestructiveAction("Slett dag");
   a.addAction("Avbryt");
   a.addCancelAction("Tilbake");
-  if ((await a.presentSheet()) !== 0) return false;
+  if ((await visSheet(a)) !== 0) return false;
   while (hentNotat(sted, nøk).bilder.length) fjernBilde(sted, nøk, 0);
   settNotat(sted, nøk, { tekst: "", bilder: [] });
   settReg(sted, nøk, { start: "", slutt: "", lunsj: null, linjer: [] });
@@ -3782,10 +3782,13 @@ const tall = (s, standard) => {
 
 // Viser en liste med eget «Avbryt»-valg, slik at trykk utenfor listen ikke kan henge scriptet.
 // antall = antall egne valg. Returnerer -1 ved avbrudd.
+// Fra snarvei/automasjon havner bunnarket (presentSheet) ofte utenfor skjermen: bruk vanlig midtstilt dialog da
+let SNARVEI = false;
+const visSheet = a => (SNARVEI ? a.present() : a.presentSheet());
 async function sheetMedAvbryt(a, antall, tekst) {
   a.addAction("Avbryt");
   a.addCancelAction(tekst || "Lukk");
-  const v = await a.presentSheet();
+  const v = await visSheet(a);
   return v < 0 || v >= antall ? -1 : v;
 }
 
@@ -3973,7 +3976,7 @@ async function redigerInnstillinger(innst, klynger) {
     a.addAction("Har ikke jobbet denne perioden – skjul varsel");
     a.addAction("Avbryt");
     a.addCancelAction("Ferdig");
-    const v = await a.presentSheet();
+    const v = await visSheet(a);
     if (v < 0 || v >= 12) return !!innst.ansatt;
     if (v === 0) await redigerPersonalia(innst);
     else if (v === 1) {
@@ -4156,7 +4159,7 @@ async function redigerDag(d, manuell, kb) {
   });
   a.addAction("Avbryt");
   a.addCancelAction("Tilbake");
-  const v = await a.presentSheet();
+  const v = await visSheet(a);
   if (v >= 0 && valg[v]) {
     const r = await valg[v]();
     return r === "igjen" ? "igjen" : null; // «igjen» = åpne dagsvalgene på nytt
@@ -4394,6 +4397,7 @@ async function sjekkDatamappe(innst) {
 }
 
 async function main() {
+  SNARVEI = !config.runsInApp || !!(args && args.queryParameters && args.queryParameters.handling) || !!(args && args.shortcutParameter);
   // Snarveier og URL-kall går alltid mot de ekte dataene
   const argv0 = lesArgumenter();
   TESTMODUS = !argv0.handling && Keychain.contains(TESTFLAGG) && Keychain.get(TESTFLAGG) === "1";
@@ -4902,7 +4906,7 @@ async function tidslinjeØkt(innst0, lås = null) {
         v.addAction("Privat (med automatiske notater)");
         v.addAction("Avbryt");
         v.addCancelAction("Lukk");
-        const i = await v.presentSheet();
+        const i = await visSheet(v);
         if (i >= 0 && i < 2 && (await sikreOpplysninger(false))) {
           const ag = i === 0;
           const c2 = Object.assign(ctx(), { vedlegg: rapportVedlegg(ag) });
