@@ -54,7 +54,8 @@ const S = { linjer: {}, prosjekter: [], svar: {}, forslag: [], notater: [], sjef
 
 const $ = s => document.querySelector(s);
 const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const fmt = m => { m = Math.round(m); const neg = m < 0; m = Math.abs(m); return (neg ? "-" : "") + Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0"); };
+const fmt = m => { m = Math.round(m); const neg = m < 0; m = Math.abs(m); const h = Math.floor(m / 60), r = m % 60; return (neg ? "-" : "") + (h && r ? `${h} t ${r} min` : h ? `${h} t` : `${r} min`); };
+const fmtInn = m => `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, "0")}`;
 const UKE = ["søn", "man", "tir", "ons", "tor", "fre", "lør"];
 const dato = d => { const [y, m, dd] = d.split("-").map(Number); const x = new Date(y, m - 1, dd); return `${UKE[x.getDay()]} ${String(dd).padStart(2, "0")}.${String(m).padStart(2, "0")}.${y}`; };
 const nyId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -170,7 +171,7 @@ function oversikt() {
     const d = prosjektData(n);
     const ventende = S.forslag.filter(f => f.p === n && venter(f)).length;
     const meta = [...S.prosjekter, ...S.sjefPros].find(p => p.navn === n) || {};
-    h += `<div class="kort trykk" data-p="${esc(n)}"><div class="rad"><span class="stor">${esc(n)}${meta.ferdig ? '<span class="merke">ferdig</span>' : ""}</span><span class="stor">${fmt(d.tot)} t</span></div>
+    h += `<div class="kort trykk" data-p="${esc(n)}"><div class="rad"><span class="stor">${esc(n)}${meta.ferdig ? '<span class="merke">ferdig</span>' : ""}</span><span class="stor">${fmt(d.tot)}</span></div>
       <div class="mu">${Object.keys(d.dager).length} dager${ventende ? ` · <span class="merke m-venter">${ventende} forslag venter</span>` : ""}</div></div>`;
   });
   return h;
@@ -178,27 +179,27 @@ function oversikt() {
 function prosjektSide(navn) {
   const d = prosjektData(navn);
   const maks = Math.max(1, ...Object.values(d.under).map(x => x.min));
-  let h = `<div class="kort"><div class="rad"><span class="stor">Totalt</span><span class="stor">${fmt(d.tot)} t</span></div><div class="mu">${Object.keys(d.dager).length} dager med registrert tid</div>
+  let h = `<div class="kort"><div class="rad"><span class="stor">Totalt</span><span class="stor">${fmt(d.tot)}</span></div><div class="mu">${Object.keys(d.dager).length} dager med registrert tid</div>
     <div style="margin-top:8px"><button class="lys" id="nyU">+ Ny underkategori</button></div></div>`;
   h += '<div class="kort"><b>Underkategorier</b>';
   const ks = Object.keys(d.under).sort((a, b) => d.under[b].min - d.under[a].min);
   if (!ks.length) h += '<div class="mu">Ingen timer ennå.</div>';
-  ks.forEach(k => { const x = d.under[k]; h += `<div style="margin-top:8px"><div class="rad"><span>${esc(k)}</span><span><b>${fmt(x.min)} t</b> <span class="mu">${x.dager.size} dag${x.dager.size === 1 ? "" : "er"}</span></span></div><div class="stolpe" style="width:${(x.min / maks) * 100}%"></div></div>`; });
+  ks.forEach(k => { const x = d.under[k]; h += `<div style="margin-top:8px"><div class="rad"><span>${esc(k)}</span><span><b>${fmt(x.min)}</b> <span class="mu">${x.dager.size} dag${x.dager.size === 1 ? "" : "er"}</span></span></div><div class="stolpe" style="width:${(x.min / maks) * 100}%"></div></div>`; });
   h += "</div>";
   const alleDager = new Set([...Object.keys(d.dager), ...S.notater.filter(n => n.p === navn).map(n => n.dag), ...S.forslag.filter(f => f.p === navn && venter(f)).map(f => f.dag)]);
   h += '<div class="rad" style="margin-top:14px"><b>Dag for dag</b><button class="lys liten" id="nyDag">+ Legg til dag</button></div>';
   [...alleDager].sort().reverse().forEach(dg => {
     const ls = d.dager[dg] || [];
     const sum = ls.reduce((t, l) => t + l.min, 0);
-    h += `<div class="kort"><div class="dag"><span>${dato(dg)}</span><span>${fmt(sum)} t</span></div>`;
+    h += `<div class="kort"><div class="dag"><span>${dato(dg)}</span><span>${fmt(sum)}</span></div>`;
     ls.forEach(l => {
       const fs = S.forslag.filter(f => f.linjeId === l.id && venter(f));
-      h += `<div class="linje"><div>${esc(l.u || "Uten underkategori")} · ${fmt(l.min)} t${l.b ? ' <span class="mu">· ' + esc(l.b) + "</span>" : ""}
+      h += `<div class="linje"><div>${esc(l.u || "Uten underkategori")} · ${fmt(l.min)}${l.b ? ' <span class="mu">· ' + esc(l.b) + "</span>" : ""}
         ${l.var != null ? `<span class="merke m-god">justert, var ${fmt(l.var)}</span>` : ""}${l.sjef ? '<span class="merke">lagt til av sjef</span>' : ""}
         ${fs.map(f => `<span class="merke m-venter">${f.type === "slett" ? "sletting venter" : fmt(f.fra) + " → " + fmt(f.til) + " venter"}</span>`).join("")}</div>
         <div style="white-space:nowrap"><button class="lys liten" data-endre="${esc(l.id)}" data-dag="${dg}">Endre</button> <button class="rod liten" data-slett="${esc(l.id)}" data-dag="${dg}">Slett</button></div></div>`;
     });
-    S.forslag.filter(f => f.p === navn && f.dag === dg && f.type === "ny" && venter(f)).forEach(f => { h += `<div class="linje"><div>${esc(f.u || "Uten underkategori")} · ${fmt(f.til)} t <span class="merke m-venter">ny linje venter</span></div></div>`; });
+    S.forslag.filter(f => f.p === navn && f.dag === dg && f.type === "ny" && venter(f)).forEach(f => { h += `<div class="linje"><div>${esc(f.u || "Uten underkategori")} · ${fmt(f.til)} <span class="merke m-venter">ny linje venter</span></div></div>`; });
     S.forslag.filter(f => f.p === navn && f.dag === dg && S.svar[f.id] && S.svar[f.id].status === "avslått").forEach(f => { h += `<div class="mu">Avslått forslag: ${f.type === "ny" ? "ny linje" : f.type === "slett" ? "sletting" : fmt(f.fra) + " → " + fmt(f.til)}</div>`; });
     S.notater.filter(n => n.p === navn && n.dag === dg).forEach(n => { h += `<div class="notat">${esc(n.tekst)}<div class="mu">${esc(n.av || "sjef")}</div>${n.bilde ? `<img data-bilde="${esc(n.id)}" alt="">` : ""}</div>`; });
     h += `<div class="knapper"><button class="lys liten" data-ny="${dg}">+ Linje</button><button class="lys liten" data-not="${dg}">+ Notat/bilde</button></div></div>`;
@@ -271,7 +272,7 @@ function finnLinje(id, dag) { return (S.linjer[dag] || []).find(l => l.id === id
 function endreLinje(id, dag) {
   const l = finnLinje(id, dag); if (!l) return;
   dialog(`Foreslå endring · ${l.u || "Uten underkategori"} ${dato(dag)}`,
-    `<label>Nye timer (nå ${fmt(l.min)}). Skriv 1:30 eller 1,5</label><input id="e_t" value="${fmt(l.min)}" inputmode="decimal"><label>Kommentar</label><textarea id="e_k" rows="2" placeholder="Hvorfor?"></textarea>
+    `<label>Nye timer (nå ${fmt(l.min)}). Skriv 1:30 eller 1,5</label><input id="e_t" value="${fmtInn(l.min)}" inputmode="decimal"><label>Kommentar</label><textarea id="e_k" rows="2" placeholder="Hvorfor?"></textarea>
      <div class="mu">Forslaget må godkjennes av den ansatte før timene endres.</div>`,
     async () => {
       const til = parseTid($("#e_t").value); if (til === null || til < 0) throw new Error("Skriv timer som 1:30 eller 1,5");
@@ -281,7 +282,7 @@ function endreLinje(id, dag) {
 }
 function slettLinje(id, dag) {
   const l = finnLinje(id, dag); if (!l) return;
-  dialog("Foreslå sletting", `<p>Slette ${esc(l.u || "Uten underkategori")} ${fmt(l.min)} t, ${dato(dag)}?</p><label>Kommentar</label><textarea id="e_k" rows="2"></textarea>`,
+  dialog("Foreslå sletting", `<p>Slette ${esc(l.u || "Uten underkategori")} ${fmt(l.min)}, ${dato(dag)}?</p><label>Kommentar</label><textarea id="e_k" rows="2"></textarea>`,
     async () => { await send({ type: "slett", dag, linjeId: l.id, p: l.p, u: l.u, fra: l.min, til: 0, kommentar: $("#e_k").value.trim() }); }, "Send forslag");
 }
 function nyLinje(dag) {

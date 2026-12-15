@@ -21,6 +21,17 @@ const varFmt = ms => {
   const m = Math.round(ms / MIN);
   return `${Math.floor(m / 60)}:${p(m % 60)}`;
 };
+// Lesbar tid: «40 min», «2 t», «3 t 58 min» (min = minutter, tidMs = millisekunder)
+const tidTekst = m => {
+  m = Math.round(m);
+  const neg = m < 0;
+  m = Math.abs(m);
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  const t = h && r ? `${h} t ${r} min` : h ? `${h} t` : `${r} min`;
+  return (neg ? "-" : "") + t;
+};
+const tidMs = ms => tidTekst(ms / MIN);
 const kr = x => String(Math.round(x)).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " kr";
 const dagStart = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const nesteDag = d => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
@@ -600,12 +611,12 @@ function byggPdf(dager, c, modus) {
     tekst(ML + 6, y + 12.5, c.sumLabel || "Sum timer", 9, true, "1 g");
     y += 18;
     ramme(ML, y, bw, 20);
-    tekst(ML + 6, y + 14, (c.sumTekst || varFmt(S.timer)) + " t", 11, true);
+    tekst(ML + 6, y + 14, c.sumTekst || tidMs(S.timer), 11, true);
     y += 20 + 20;
   } else {
     const cw = (W - ML - MR) / 5;
     const hode = ["Sum timer", "Timesats", "Vanlig lønn", "Overtid", "Sum"];
-    const verd = [varFmt(S.timer) + " t", kr(c.sats), kr(S.vanlig), kr(S.overtid), kr(S.sum)];
+    const verd = [tidMs(S.timer), kr(c.sats), kr(S.vanlig), kr(S.overtid), kr(S.sum)];
     hode.forEach((h, i) => {
       boks(ML + i * cw, y, cw, 18, "0 0.635 1");
       tekst(ML + i * cw + 6, y + 12.5, h, 9, true, "1 g");
@@ -758,7 +769,7 @@ function byggPdf(dager, c, modus) {
       ny(80);
       boks(ML, y, BW, 22, "0 0.635 1");
       tekst(ML + 8, y + 15, pr.navn, 12, true, "1 g");
-      const tot = `${varFmt(pr.min * MIN)} t totalt`;
+      const tot = `${tidTekst(pr.min)} totalt`;
       tekst(ML + BW - 8 - tot.length * 5.6, y + 15, tot, 11, true, "1 g");
       y += 22;
       if (pr.ref) {
@@ -772,7 +783,7 @@ function byggPdf(dager, c, modus) {
       for (const u of pr.under) {
         ny(14, pr);
         tekst(ML + 12, y + 9, u.navn, 9.5);
-        tekst(ML + 250, y + 9, varFmt(u.min * MIN) + " t", 9.5, true);
+        tekst(ML + 250, y + 9, tidTekst(u.min), 9.5, true);
         tekst(ML + 320, y + 9, `${u.dager} dag${u.dager === 1 ? "" : "er"}`, 8.5, false, "0.5 g");
         const maksU = Math.max(...pr.under.map(q => q.min), 1);
         boks(ML + 380, y + 3, Math.max(2, (u.min / maksU) * (BW - 384)), 6, "0.66 0.77 0.9");
@@ -786,7 +797,7 @@ function byggPdf(dager, c, modus) {
         ny(60, pr);
         boks(ML, y, BW, 16, "0.93 0.95 0.97");
         tekst(ML + 6, y + 11.5, `${UKEDAG[dg.dato.getDay()]} ${dmy(dg.dato)}`, 10, true);
-        const dt = `${varFmt(dg.min * MIN)} t`;
+        const dt = tidTekst(dg.min);
         tekst(ML + BW - 6 - dt.length * 5.4, y + 11.5, dt, 10, true);
         y += 21;
         for (const l of dg.linjer.flatMap(x => bryt("- " + x, 100))) {
@@ -842,7 +853,7 @@ function byggPdf(dager, c, modus) {
       for (const x of c.prosjektSum) {
         if (y + 14 > H - 50) nySide();
         tekst(ML, y + 9, x.navn, 9.5);
-        tekst(ML + 260, y + 9, varFmt(x.min * MIN) + " t", 9.5, true);
+        tekst(ML + 260, y + 9, tidTekst(x.min), 9.5, true);
         y += 13;
       }
       y += 12;
@@ -1024,7 +1035,7 @@ function byggOversiktHtml(c) {
   const snitt = aktive.length ? c.S.timer / aktive.length : 0;
   const viaAnnet = aktive.filter(d => c.svar[d.nøkkel + "|før"] === true).length;
   const sisteDag = new Date(c.til.getTime() - 1);
-  const sumTimer = varFmt(c.S.timer);
+  const sumTimer = tidMs(c.S.timer);
   const kort = c.dager
     .map(d => {
       const endret = c.manuell[d.nøkkel] && (c.manuell[d.nøkkel].start || c.manuell[d.nøkkel].slutt || c.manuell[d.nøkkel].lunsj !== undefined);
@@ -1053,7 +1064,7 @@ function byggOversiktHtml(c) {
       return `<div class="dag${d.hopp ? " hopp" : ""}" data-act="dag" data-n="${esc(d.nøkkel)}">
   <div class="dato"><b>${d.dato.getDate()}</b><span>${UKEDAG[d.dato.getDay()]} ${MÅNED[d.dato.getMonth()]}</span></div>
   <div><div class="tid">${tider}</div><div class="faktisk">Faktisk ${faktisk} · lunsj ${d.lunsjMin} min</div></div>
-  <div class="timer">${varFmt(d.timerMs)}<small>timer</small></div>
+  <div class="timer">${tidMs(d.timerMs)}</div>
   ${merker.join("")}
   <div class="pille" data-act="notat" data-n="${esc(d.nøkkel)}">${antallNotat ? "✎ Notat og bilder" : "＋ Notat / bilde"}</div>
 </div>`;
@@ -1069,15 +1080,15 @@ ${OVERSIKT_CSS}
 ${c.test ? '<div class="testbanner">🧪 TESTMODUS – ekte data er ikke berørt</div>' : ""}
 <div class="topp">
   <div class="sted">${esc(c.sted)}</div>
-  <div class="sum">${sumTimer} <small>timer</small></div>
+  <div class="sum">${sumTimer}</div>
   <div class="periode">${dm(c.fra)} – ${dmy(sisteDag)} · ${aktive.length} dager${c.innst.sats ? " · " + kr(c.S.sum) : ""}</div>
   ${c.forrige ? `<div class="periode">${esc(c.forrige)}</div>` : ""}
   ${c.låst ? `<div class="periode">${c.låst.låst === false ? "🔓 Innsendt versjon (åpnet for endring)" : "🔒 Låst"} · sendt ${dmy(new Date(c.låst.låstTid))} · versjon ${c.låst.versjon}${c.låsModus ? " · kun visning" : ""}</div>` : ""}
   ${c.dataTil ? `<div class="periode${dagStart(c.dataTil) < dagStart(sisteDag) && dagStart(c.dataTil) < dagStart(new Date()) ? " dataadv" : ""}">Data t.o.m. ${dmy(c.dataTil)} · ${esc(c.datafil || "")}</div>` : ""}
 </div>
 <div class="nokkel">
-  <div><b>${varFmt(snitt)}</b><span>snitt per dag</span></div>
-  <div><b>${varFmt(c.S.lunsj)}</b><span>lunsj totalt</span></div>
+  <div><b>${tidMs(snitt)}</b><span>snitt per dag</span></div>
+  <div><b>${tidMs(c.S.lunsj)}</b><span>lunsj totalt</span></div>
   <div><b>${viaAnnet}</b><span>via annet sted</span></div>
 </div>
 <div class="knapper">
@@ -1117,7 +1128,7 @@ function byggForsideHtml(c) {
       return `<div class="dag" data-act="dag" data-n="${esc(k.nøk)}">
   <div class="dato"><b>${k.dato.getDate()}</b><span>${UKEDAG[k.dato.getDay()]} ${MÅNED[k.dato.getMonth()]}</span></div>
   <div><div class="tid">${esc(k.tid)}</div><div class="faktisk">${esc(k.info)}</div></div>
-  <div class="timer">${esc(k.timer)}<small>timer</small></div>
+  <div class="timer">${esc(k.timer)}</div>
   ${merker.join("")}
   <div class="pille" data-act="notat" data-n="${esc(k.nøk)}">${k.antallNotat ? "✎ Notat og bilder" : "＋ Notat / bilde"}</div>
 </div>`;
@@ -1564,7 +1575,36 @@ function skalerBilde(img, maks) {
   return dc.getImage();
 }
 
+// Hvert bilde hører til et prosjekt (og evt. underkategori): { id, p, u }
+const bildeTekst = b => (b && b.p ? `${b.p}${b.u ? " › " + b.u : ""}` : "uten prosjekt");
+async function velgBildeProsjekt(sted, nøk) {
+  const par = [];
+  const ny = (p, u) => {
+    if (p && !par.some(x => x.p === p && x.u === (u || ""))) par.push({ p, u: u || "" });
+  };
+  const ak = lastMan().aktiv;
+  if (ak && ak.sted === sted && ak.nøk === nøk) ny(ak.p, ak.u);
+  hentReg(sted, nøk).linjer.forEach(l => ny(l.p, l.u));
+  const a = new Alert();
+  a.title = "Hvilket prosjekt hører bildet til?";
+  par.forEach(x => a.addAction(bildeTekst(x)));
+  a.addAction("Annet prosjekt …");
+  const v = await sheetMedAvbryt(a, par.length + 1, "Avbryt");
+  if (v < 0) return undefined;
+  if (v < par.length) return par[v];
+  const r = await velgPU(false);
+  if (!r || !r.p) return undefined;
+  const m = lastMan();
+  const siste = m.siste;
+  noterProsjekt(r.p, r.u);
+  m.siste = siste;
+  lagreMan();
+  return { p: r.p, u: r.u || "" };
+}
+
 async function leggTilBilde(sted, nøk, kilde) {
+  const pu = await velgBildeProsjekt(sted, nøk);
+  if (!pu) return false;
   let img = null;
   try {
     img = kilde === "kamera" ? await Photos.fromCamera() : await Photos.fromLibrary();
@@ -1577,7 +1617,7 @@ async function leggTilBilde(sted, nøk, kilde) {
   fm.write(bildeSti(id, false), Data.fromJPEG(skalerBilde(img, 1000), 0.8));
   fm.write(bildeSti(id, true), Data.fromJPEG(skalerBilde(img, 240), 0.7));
   const n = hentNotat(sted, nøk);
-  n.bilder.push({ id });
+  n.bilder.push({ id, p: pu.p, u: pu.u });
   settNotat(sted, nøk, n);
   return true;
 }
@@ -1613,18 +1653,19 @@ async function redigerNotat(sted, d) {
     const n = hentNotat(sted, d.nøkkel);
     const a = new Alert();
     a.title = `Notat – ${UKEDAG[d.dato.getDay()]} ${dmy(d.dato)}`;
-    a.message = `${n.tekst ? n.tekst : "Ingen notat ennå."}\n${n.bilder.length} bilde${n.bilder.length === 1 ? "" : "r"}`;
+    a.message = `${n.tekst ? n.tekst : "Ingen notat ennå."}\n${n.bilder.length ? n.bilder.map((b, i) => `Bilde ${i + 1}: ${bildeTekst(b)}`).join("\n") : "Ingen bilder"}`;
     a.addAction(n.tekst ? "Endre notat" : "Skriv notat");
     a.addAction("Legg til bilde fra bibliotek");
     a.addAction("Ta bilde");
     if (n.bilder.length) a.addAction("Fjern et bilde");
+    if (n.bilder.length) a.addAction("Endre prosjekt på et bilde");
     if (n.tekst) a.addDestructiveAction("Slett notat");
     a.addAction("Avbryt");
     a.addCancelAction("Ferdig");
     const v = await a.presentSheet();
     if (v < 0) return;
     let valg = ["skriv", "bibl", "kamera"];
-    if (n.bilder.length) valg.push("fjern");
+    if (n.bilder.length) valg.push("fjern", "endre");
     if (n.tekst) valg.push("slett");
     const hva = valg[v];
     if (!hva) return;
@@ -1643,9 +1684,23 @@ async function redigerNotat(sted, d) {
     } else if (hva === "fjern") {
       const f = new Alert();
       f.title = "Fjern hvilket bilde?";
-      n.bilder.forEach((b, i) => f.addAction(`Bilde ${i + 1}`));
+      n.bilder.forEach((b, i) => f.addAction(`Bilde ${i + 1} · ${bildeTekst(b)}`));
       const i = await sheetMedAvbryt(f, n.bilder.length, "Lukk");
       if (i >= 0) fjernBilde(sted, d.nøkkel, i);
+    } else if (hva === "endre") {
+      const f = new Alert();
+      f.title = "Endre prosjekt på hvilket bilde?";
+      n.bilder.forEach((b, i) => f.addAction(`Bilde ${i + 1} · ${bildeTekst(b)}`));
+      const i = await sheetMedAvbryt(f, n.bilder.length, "Lukk");
+      if (i >= 0) {
+        const pu = await velgBildeProsjekt(sted, d.nøkkel);
+        if (pu) {
+          const n2 = hentNotat(sted, d.nøkkel);
+          n2.bilder[i].p = pu.p;
+          n2.bilder[i].u = pu.u;
+          settNotat(sted, d.nøkkel, n2);
+        }
+      }
     } else if (hva === "slett") {
       n.tekst = "";
       settNotat(sted, d.nøkkel, n);
@@ -2077,7 +2132,7 @@ function noterProsjekt(navn, under) {
   lagreMan();
 }
 const puTekst = l => `${l.p}${l.u ? " › " + l.u : ""}`;
-const linjeTekst = l => `${puTekst(l)} · ${fmtMin(l.min)} t${l.b ? " · " + l.b : ""}${l.just ? ` (justert av ${l.just.av || "sjef"}, var ${fmtMin(l.just.var)} t)` : ""}${l.fraSjef ? " (lagt til av " + (l.fraSjef === true ? "sjef" : l.fraSjef) + ")" : ""}`;
+const linjeTekst = l => `${puTekst(l)} · ${tidTekst(l.min)}${l.b ? " · " + l.b : ""}${l.just ? ` (justert av ${l.just.av || "sjef"}, var ${tidTekst(l.just.var)})` : ""}${l.fraSjef ? " (lagt til av " + (l.fraSjef === true ? "sjef" : l.fraSjef) + ")" : ""}`;
 
 // Manuell registrering for en dag (start/slutt hver for seg, lunsj). rå = dagens tidslinjedata (eller null).
 async function manuellDialog(sted, d, rå) {
@@ -2227,10 +2282,10 @@ async function rapportDialog(sted, d) {
     const n = hentNotat(sted, d.nøkkel);
     const a = new Alert();
     a.title = `Rapport – ${UKEDAG[d.dato.getDay()]} ${dmy(d.dato)}`;
-    a.message = `Timer: ${fmtMin(total)} · fordelt ${fmtMin(fordelt)} · ikke fordelt ${fmtMin(Math.max(0, total - fordelt))}${fordelt > total ? "\nOBS: mer enn dagens timer er fordelt" : ""}\n${reg.linjer.map(l => "• " + linjeTekst(l)).join("\n")}\n${n.bilder.length} bilde${n.bilder.length === 1 ? "" : "r"}${n.tekst ? " · notat lagt inn" : ""}`;
+    a.message = `Timer: ${tidTekst(total)} · fordelt ${tidTekst(fordelt)} · ikke fordelt ${tidTekst(Math.max(0, total - fordelt))}${fordelt > total ? "\nOBS: mer enn dagens timer er fordelt" : ""}\n${reg.linjer.map(l => "• " + linjeTekst(l)).join("\n")}\n${n.bilder.length} bilde${n.bilder.length === 1 ? "" : "r"}${n.tekst ? " · notat lagt inn" : ""}`;
     a.addAction("Legg til prosjekttid");
     a.addAction("Notat og bilder");
-    reg.linjer.forEach(l => a.addAction(`Endre: ${puTekst(l)} · ${fmtMin(l.min)}`));
+    reg.linjer.forEach(l => a.addAction(`Endre: ${puTekst(l)} · ${tidTekst(l.min)}`));
     const v = await sheetMedAvbryt(a, 2 + reg.linjer.length, "Ferdig");
     if (v < 0) return;
     if (v === 0) {
@@ -2317,7 +2372,7 @@ function startAktiv(sted, t, pu) {
   m.aktiv = { sted, nøk: dagNøkkel(t), p: pu.p, u: pu.u || "", fra: +t };
   noterProsjekt(pu.p, pu.u);
 }
-const lukketTekst = r => (r && r.linje ? `\n${puTekst(r.linje)}: ${fmtMin(r.linje.min)} t lagt til${r.kappet ? ` (avsluttet kl. 24:00 ${dmy(r.dato)} – sjekk tiden)` : ""}` : "");
+const lukketTekst = r => (r && r.linje ? `\n${puTekst(r.linje)}: ${tidTekst(r.linje.min)} lagt til${r.kappet ? ` (avsluttet kl. 24:00 ${dmy(r.dato)} – sjekk tiden)` : ""}` : "");
 
 // o: { spør, tid, prosjekt } – prosjekt: undefined = spør, null = uten, {p,u}
 async function stempleInn(sted, o = {}) {
@@ -2572,7 +2627,7 @@ function prosjektData(sted, fraNøk, tilNøk, filter, underFilter) {
       const x = per[l.p] || (per[l.p] = { navn: l.p, min: 0, under: [], linjer: [], dager: new Set(), dagDetalj: {} });
       const dd = x.dagDetalj[nøk] || (x.dagDetalj[nøk] = { nøk, dato: datoFraNøkkel(nøk), min: 0, linjer: [] });
       dd.min += l.min;
-      dd.linjer.push(`${l.u || "Uten underkategori"} · ${fmtMin(l.min)} t${l.b ? " · " + l.b : ""}`);
+      dd.linjer.push(`${l.u || "Uten underkategori"} · ${tidTekst(l.min)}${l.b ? " · " + l.b : ""}`);
       x.min += l.min;
       x.dager.add(nøk);
       const un = l.u || "Uten underkategori";
@@ -2615,10 +2670,11 @@ async function prosjektRapportDialog(sted, innst, per) {
   const b = new Alert();
   b.title = "Hvilket prosjekt?";
   b.addAction("Alle prosjekter");
-  alle.forEach(x => b.addAction(`${x.navn} (${fmtMin(x.min)} t)`));
+  alle.forEach(x => b.addAction(`${x.navn} (${tidTekst(x.min)})`));
   const w = await sheetMedAvbryt(b, alle.length + 1, "Avbryt");
   if (w < 0) return;
   let data = w === 0 ? alle : [alle[w - 1]];
+  let valgtUnder = null;
   // Underkategorier: alle, eller et utvalg (bare når ett prosjekt er valgt)
   if (w > 0 && data[0].under.length > 1) {
     const valgt = new Set();
@@ -2626,7 +2682,7 @@ async function prosjektRapportDialog(sted, innst, per) {
       const u = new Alert();
       u.title = "Underkategorier";
       u.message = valgt.size ? `${valgt.size} valgt. Trykk for å slå av/på.` : "Alle underkategorier tas med. Trykk for å velge bare noen.";
-      data[0].under.forEach(x => u.addAction(`${valgt.has(x.navn) ? "✓ " : ""}${x.navn} (${fmtMin(x.min)} t)`));
+      data[0].under.forEach(x => u.addAction(`${valgt.has(x.navn) ? "✓ " : ""}${x.navn} (${tidTekst(x.min)})`));
       u.addAction(valgt.size ? "Ferdig" : "Ta med alle");
       const uv = await sheetMedAvbryt(u, data[0].under.length + 1, "Avbryt");
       if (uv < 0) return;
@@ -2635,7 +2691,10 @@ async function prosjektRapportDialog(sted, innst, per) {
       if (valgt.has(n)) valgt.delete(n);
       else valgt.add(n);
     }
-    if (valgt.size) data = prosjektData(sted, fra, til, data[0].navn, [...valgt]);
+    if (valgt.size) {
+      valgtUnder = [...valgt];
+      data = prosjektData(sted, fra, til, data[0].navn, valgtUnder);
+    }
   }
   const bq = new Alert();
   bq.title = "Notater og bilder";
@@ -2653,6 +2712,7 @@ async function prosjektRapportDialog(sted, innst, per) {
       dg.bilder =
         bv === 0
           ? n.bilder
+              .filter(b => b.p === pr.navn && (!valgtUnder || !b.u || valgtUnder.includes(b.u)))
               .map(b => {
                 try {
                   return fm.read(bildeSti(b.id, false)).toBase64String();
@@ -2675,7 +2735,7 @@ async function prosjektRapportDialog(sted, innst, per) {
     til: new Date(+alleDatoer[alleDatoer.length - 1] + 86400000),
     tittel: "Prosjektrapport",
     sumLabel: w === 0 ? "Sum prosjekttimer" : `Sum ${data[0].navn}`,
-    sumTekst: varFmt(tot * MIN),
+    sumTekst: tidTekst(tot),
     prosjektDetalj: data,
   };
   await lagreFil(byggPdf([], c, "prosjekt"), `Prosjektrapport ${w === 0 ? "alle" : data[0].navn} ${dagNøkkel(alleDatoer[0])} – ${dagNøkkel(alleDatoer[alleDatoer.length - 1])}.pdf`, innst);
@@ -2693,7 +2753,7 @@ async function forside(innst, sted) {
     a.title = `${sted} – ${UKEDAG[nå.getDay()]} ${dmy(nå)}`;
     const linjer = [`Inn: ${reg.start || "ikke stemplet"} · Ut: ${reg.slutt || "–"}`];
     if (ak) linjer.push(`Pågår: ${puTekst(ak)} siden ${hm(new Date(ak.fra))}${ak.nøk !== nøk ? " (" + ak.nøk + ")" : ""}`);
-    if (fordelt) linjer.push(`Prosjekttid i dag: ${fmtMin(fordelt)} t`);
+    if (fordelt) linjer.push(`Prosjekttid i dag: ${tidTekst(fordelt)}`);
     a.message = linjer.join("\n");
     const kanUt = reg.start && !reg.slutt;
     const valg = [
@@ -2793,14 +2853,14 @@ function forsideData(sted, innst) {
       let timer = "–";
       if (a !== null && b !== null && b > a) {
         const lunsj = r.lunsj !== null ? r.lunsj : b - a > LUNSJ_GRENSE_MIN ? innst.lunsjMin || 0 : 0;
-        timer = fmtMin(b - a - lunsj);
+        timer = tidTekst(b - a - lunsj);
       }
       const pt = r.linjer.reduce((t, l) => t + l.min, 0);
       return {
         nøk,
         dato: datoFraNøkkel(nøk),
         tid: a === null && b === null ? "Ingen tider" : `${r.start || "–"} – ${r.slutt || "–"}`,
-        info: pt ? `Prosjekttid ${fmtMin(pt)} t` : r.lunsj !== null ? `Lunsj ${r.lunsj} min` : "Manuell registrering",
+        info: pt ? `Prosjekttid ${tidTekst(pt)}` : r.lunsj !== null ? `Lunsj ${r.lunsj} min` : "Manuell registrering",
         timer,
         linjer: r.linjer.map(linjeTekst).concat(sjefNotater(nøk).map(x => "Sjef: " + x.tekst)),
         notat: n.tekst,
@@ -2815,7 +2875,7 @@ function forsideData(sted, innst) {
     tiles: [
       [reg.start || "–", "inn"],
       [reg.slutt || "–", "ut"],
-      [fordelt ? fmtMin(fordelt) : "0:00", "prosjekttid i dag"],
+      [tidTekst(fordelt), "prosjekttid i dag"],
     ],
     knapper: [
       ["stempel", kanUt ? "Stemple ut …" : "Stemple inn …", kanUt ? "avslutter dagen" : "starter dagen", true],
@@ -2995,7 +3055,7 @@ function låsPeriode(jobb, per, innst, jsonData, manuell, svar, S, dager) {
     if (sammenlignet) {
       ender = sammenlignDager(gml.dager, dg);
       if (gml.sum && gml.sum.timer !== null && sumNå.timer !== null && gml.sum.timer !== sumNå.timer)
-        ender.push(`Totalt: ${varFmt(gml.sum.timer)} -> ${varFmt(sumNå.timer)} timer`);
+        ender.push(`Totalt: ${tidMs(gml.sum.timer)} -> ${tidMs(sumNå.timer)}`);
     }
     endringsLogg.push({ versjon: (gml.versjon || 1) + 1, tid: new Date().toISOString(), åpnet: gml.åpnetTid || null, sammenlignet, endringer: ender });
   }
@@ -3081,7 +3141,7 @@ async function låstePerioderMeny(innst) {
     const e = l[v];
     const b = new Alert();
     b.title = `${e.sted} ${kortDato(e.fra)}–${kortDato(e.til)}`;
-    b.message = `Versjon ${e.versjon}, sendt ${låsDato(e)}${e.sum && e.sum.timer !== null ? " · " + varFmt(e.sum.timer) + " timer" : ""}${e.låst ? "" : "\nÅpnet for endring."}`;
+    b.message = `Versjon ${e.versjon}, sendt ${låsDato(e)}${e.sum && e.sum.timer !== null ? " · " + tidMs(e.sum.timer) : ""}${e.låst ? "" : "\nÅpnet for endring."}`;
     const valg = [["Åpne (som sendt)", () => åpneLåst(innst, e)]];
     (e.historikk || [])
       .slice()
@@ -3212,10 +3272,10 @@ function finnAvvik(dager, sted, per) {
     .forEach(d => {
       const t = d.timerMs;
       const slutt = d.rader.length ? hmUt(d.rader[d.rader.length - 1].ut, d.dato) : "";
-      if (t > 10 * 60 * MIN) ut.push(`${navn(d)}: ${varFmt(t)} t (over 10 timer)`);
-      else if (t < 90 * MIN) ut.push(`${navn(d)}: bare ${varFmt(t)} t`);
+      if (t > 10 * 60 * MIN) ut.push(`${navn(d)}: ${tidMs(t)} (over 10 timer)`);
+      else if (t < 90 * MIN) ut.push(`${navn(d)}: bare ${tidMs(t)}`);
       if (slutt === "24:00") ut.push(`${navn(d)}: slutter 24:00, sjekk om utstempling mangler`);
-      if (d.lunsjMin === 0 && t > 330 * MIN) ut.push(`${navn(d)}: ingen lunsj trukket (${varFmt(t)} t)`);
+      if (d.lunsjMin === 0 && t > 330 * MIN) ut.push(`${navn(d)}: ingen lunsj trukket (${tidMs(t)})`);
     });
   const iDag = dagNøkkel(new Date());
   const nk = perFraTil(per);
@@ -3265,7 +3325,7 @@ function sistSendtTekst(sted) {
   const e = alleLåsOppføringer().filter(x => x.sted === sted && x.sum && x.sum.timer !== null && x.dager).sort((a, b) => (a.til < b.til ? 1 : -1))[0];
   if (!e) return "";
   const n = aktiveDager(e);
-  return `Sist sendt: ${kortDato(e.fra)}–${kortDato(e.til)} · ${varFmt(e.sum.timer)} t · ${n} dager${n ? " · snitt " + varFmt(e.sum.timer / n) : ""}`;
+  return `Sist sendt: ${kortDato(e.fra)}–${kortDato(e.til)} · ${tidMs(e.sum.timer)} · ${n} dager${n ? " · snitt " + tidMs(e.sum.timer / n) : ""}`;
 }
 function sammenlignTekst(sted, fra, S, dager) {
   const e = forrigeLåst(sted, fra);
@@ -3274,7 +3334,7 @@ function sammenlignTekst(sted, fra, S, dager) {
   const nå = dager.filter(d => !d.hopp).length;
   const diff = S.timer - e.sum.timer;
   const tegn = diff >= 0 ? "+" : "-";
-  return `Forrige: ${varFmt(e.sum.timer)} t, ${n} dager${n ? ", snitt " + varFmt(e.sum.timer / n) : ""} · denne ${tegn}${varFmt(Math.abs(diff))} t (${nå} dager)`;
+  return `Forrige: ${tidMs(e.sum.timer)}, ${n} dager${n ? ", snitt " + tidMs(e.sum.timer / n) : ""} · denne ${tegn}${tidMs(Math.abs(diff))} (${nå} dager)`;
 }
 // ==== EKSTRA SLUTT
 
@@ -3542,9 +3602,9 @@ const ventendeForslag = () => lastSynk().forslag.filter(f => f && f.id && !lastS
 function forslagTekst(f) {
   const d = kortDato(f.dag);
   const pu = `${f.p}${f.u ? " › " + f.u : ""}`;
-  if (f.type === "ny") return `${d} · Ny: ${pu} ${fmtMin(f.til)} t${f.b ? " · " + f.b : ""}`;
-  if (f.type === "slett") return `${d} · Slett: ${pu} (${fmtMin(f.fra)} t)`;
-  return `${d} · ${pu}: ${fmtMin(f.fra)} → ${fmtMin(f.til)} t`;
+  if (f.type === "ny") return `${d} · Ny: ${pu} ${tidTekst(f.til)}${f.b ? " · " + f.b : ""}`;
+  if (f.type === "slett") return `${d} · Slett: ${pu} (${tidTekst(f.fra)})`;
+  return `${d} · ${pu}: ${tidTekst(f.fra)} → ${tidTekst(f.til)}`;
 }
 // Dagens nøkler (sted|dag) for en dato; foretrekker sisteJobb
 function regNøklerForDag(dag, innst) {
@@ -3976,7 +4036,7 @@ async function stillSpørsmål(rå, svar, innst, jobbNavn) {
       } else {
         const h = q.h;
         const st = h.steder.length ? ` Du var ved ${await stederTekst(h.steder)}.` : "";
-        tekst = `Du forlot ${jobbNavn} ${hm(h.fra)} og var tilbake ${hm(h.til)} (${varFmt(h.til - h.fra)} t).${st}\n\nSkal tiden utenfor regnes som arbeidstid?`;
+        tekst = `Du forlot ${jobbNavn} ${hm(h.fra)} og var tilbake ${hm(h.til)} (${tidMs(h.til - h.fra)}).${st}\n\nSkal tiden utenfor regnes som arbeidstid?`;
       }
       a = new Alert();
       a.title = dag;
@@ -4036,7 +4096,7 @@ async function redigerDag(d, manuell, kb) {
   const siste = d.rader[d.rader.length - 1];
   const a = new Alert();
   a.title = `${UKEDAG[d.dato.getDay()]} ${dmy(d.dato)}`;
-  a.message = `Faktisk: ${hm(første.innEksakt)}–${hmUt(siste.utEksakt, d.dato)}\nRegistrert: ${hm(første.inn)}–${hmUt(siste.ut, d.dato)}, lunsj ${d.lunsjMin} min\nTimer: ${varFmt(d.timerMs)}${d.notat ? "\n" + d.notat : ""}`;
+  a.message = `Faktisk: ${hm(første.innEksakt)}–${hmUt(siste.utEksakt, d.dato)}\nRegistrert: ${hm(første.inn)}–${hmUt(siste.ut, d.dato)}, lunsj ${d.lunsjMin} min\nTimer: ${tidMs(d.timerMs)}${d.notat ? "\n" + d.notat : ""}`;
   const valg = [];
   const leggTil = (tekst, fn) => {
     a.addAction(tekst);
@@ -4655,10 +4715,11 @@ async function tidslinjeØkt(innst0, lås = null) {
         const faktisk = ag ? "" : ` · faktisk ${d.rader.map(r => `${hm(r.innEksakt)}–${hmUt(r.utEksakt, d.dato)}`).join(" og ")}`;
         return {
           dato: d.dato,
-          info: `${tider} · lunsj ${d.lunsjMin} min · ${varFmt(d.timerMs)} timer${faktisk}`,
+          info: `${tider} · lunsj ${d.lunsjMin} min · ${tidMs(d.timerMs)}${faktisk}`,
           linjer: linjer.map(linjeTekst),
           tekst: ag ? n.tekst : [d.notat, n.tekst].filter(Boolean).join("\n"),
           bilder: n.bilder
+            .filter(b => !filter || filter.includes(b.p))
             .map(b => {
               try {
                 return fm.read(bildeSti(b.id, false)).toBase64String();
@@ -4744,7 +4805,7 @@ async function tidslinjeØkt(innst0, lås = null) {
       if (!d || !rd) return;
       if (erLåst()) {
         const la = new Alert();
-        la.title = `${UKEDAG[d.dato.getDay()]} ${dm(d.dato)} · ${varFmt(d.timerMs)} t`;
+        la.title = `${UKEDAG[d.dato.getDay()]} ${dm(d.dato)} · ${tidMs(d.timerMs)}`;
         la.message = "🔒 Perioden er låst. Kun visning.";
         la.addAction("Vis rute på kart");
         const lv = await sheetMedAvbryt(la, 1, "Lukk");
@@ -4896,7 +4957,7 @@ async function tidslinjeØkt(innst0, lås = null) {
       dager.forEach(d => {
         const n = hentNotat(jobb.navn, d.nøkkel);
         const tid = `${hm(d.rader[0].inn)}–${hmUt(d.rader[d.rader.length - 1].ut, d.dato)}`;
-        a.addAction(`${UKEDAG[d.dato.getDay()]} ${dm(d.dato)} · ${tid} · ${varFmt(d.timerMs)} t${d.hopp ? " (utelatt)" : ""}${n.tekst || n.bilder.length ? " ✎" : ""}`);
+        a.addAction(`${UKEDAG[d.dato.getDay()]} ${dm(d.dato)} · ${tid} · ${tidMs(d.timerMs)}${d.hopp ? " (utelatt)" : ""}${n.tekst || n.bilder.length ? " ✎" : ""}`);
       });
       const v = await sheetMedAvbryt(a, dager.length, "Tilbake");
       dbg(`dagvalg ${v}`);
@@ -4914,7 +4975,7 @@ async function tidslinjeØkt(innst0, lås = null) {
     for (;;) {
       beregn();
       const a = new Alert();
-      a.title = `${TESTMODUS ? "🧪 " : ""}${jobb.navn}: ${varFmt(S.timer)} timer`;
+      a.title = `${TESTMODUS ? "🧪 " : ""}${jobb.navn}: ${tidMs(S.timer)}`;
       a.message = `${dm(per.fra)} – ${dmy(sisteDag)} · ${dager.filter(d => !d.hopp).length} dager${innst.sats ? " · " + kr(S.sum) : ""}\nData t.o.m. ${dmy(alleBesøk[alleBesøk.length - 1].end)}${sammenlignTekst(jobb.navn, nf.fra, S, dager) ? "\n" + sammenlignTekst(jobb.navn, nf.fra, S, dager) : ""}`;
       const valg = [
         ["Se oversikt (kort og kart)", "oversikt"],
