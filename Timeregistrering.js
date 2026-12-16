@@ -2088,13 +2088,19 @@ function hentReg(sted, nøk) {
     slutt: r.slutt || "",
     lunsj: r.lunsj === undefined ? null : r.lunsj,
     linjer: Array.isArray(r.linjer) ? r.linjer : [],
+    tl: r.tl || null,
   };
 }
 function settReg(sted, nøk, r) {
   const tom = !r.start && !r.slutt && (r.lunsj === null || r.lunsj === undefined) && !(r.linjer && r.linjer.length);
   const k = regNøkkel(sted, nøk);
+  const gml = lastMan().dager[k];
+  const tl = r.tl !== undefined ? r.tl : gml && gml.tl;
   if (tom) delete lastMan().dager[k];
-  else lastMan().dager[k] = { start: r.start || "", slutt: r.slutt || "", lunsj: r.lunsj === null ? undefined : r.lunsj, linjer: r.linjer || [] };
+  else {
+    lastMan().dager[k] = { start: r.start || "", slutt: r.slutt || "", lunsj: r.lunsj === null ? undefined : r.lunsj, linjer: r.linjer || [] };
+    if (tl) lastMan().dager[k].tl = tl;
+  }
   lagreMan();
 }
 const tilMin = s => {
@@ -2842,7 +2848,8 @@ async function rapportMeny(innst, sted) {
     const valg = [
       ["Prosjektrapport (PDF)", "prosjekt"],
       ["Innsendingslogg", "logg"],
-      ["Timeliste, regneark og dagsrapport (bruker tidslinje) →", "tidslinje"],
+      ["Timeliste, regneark og dagsrapport – uten tidslinje", "uten"],
+      ["Timeliste, regneark og dagsrapport – med tidslinje →", "tidslinje"],
     ];
     valg.forEach(x => a.addAction(x[0]));
     const v = await sheetMedAvbryt(a, valg.length, "Lukk");
@@ -2850,7 +2857,8 @@ async function rapportMeny(innst, sted) {
     const t = valg[v][1];
     if (t === "prosjekt") await prosjektRapportDialog(sted, innst, null);
     else if (t === "logg") await visLogg(sted, null);
-    else return "rapporter";
+    else if (t === "uten") await tidslinjeØkt(innst, null, true);
+    else return "tidslinje";
   }
 }
 
@@ -4420,7 +4428,7 @@ function sammenlignDager(a, b) {
   return ut;
 }
 
-function låsPeriode(jobb, per, innst, jsonData, manuell, svar, S, dager) {
+function låsPeriode(jobb, per, innst, jsonData, manuell, svar, S, dager, uten) {
   const n = perFraTil(per);
   const sted = jobb.navn;
   const reg = {};
@@ -4473,6 +4481,7 @@ function låsPeriode(jobb, per, innst, jsonData, manuell, svar, S, dager) {
     endringsLogg,
     snap: { innst: ii, per: { manuell: kopi(m), svar: kopi(svar), lagret: new Date().toISOString() }, reg, notater: not },
     tidslinje: utsnittTidslinje(jsonData, per),
+    utenTidslinje: !!uten,
     historikk,
   };
   lagreLåste();
@@ -5928,6 +5937,7 @@ async function hovedløkke(innst) {
     a.message = (TESTMODUS ? "🧪 TESTMODUS – ekte data er ikke berørt\n\n" : "") + "Hvordan vil du starte?" + (påminnelseTekst(innst) ? "\n\n" + påminnelseTekst(innst) : "") + (synkAktiv(innst) && ventendeForslag().length ? `\n\n📝 ${ventendeForslag().length} forslag fra sjef venter på godkjenning.` : "");
     const valg = [
       ["Start uten tidslinje", async () => (await forsideVis(innst), true)],
+      ["Rapporter uten tidslinje", async () => (await tidslinjeØkt(innst, null, true), true)],
       ["Velg tidslinje", async () => (await tidslinjeØkt(innst), true)],
     ];
     const antLås = alleLåsOppføringer().length;
@@ -6040,13 +6050,70 @@ async function grafiskSide(lag, kjør, tilstand) {
 }
 
 // Tidslinje: velg fil, periode og sted, så oversikten med dager og rapporter
-async function tidslinjeØkt(innst0, lås = null) {
+// Dine stemplinger vinner alltid. Når importert tidslinje avviker, spør vi før noe endres.
+const TL_AVVIK_MIN = 15;
+async function godkjennTidslinje(rå, jobb) {
+  const sett = [];
+  rå.forEach(d => {
+    if (d.manuellDag) return;
+    const reg = hentReg(jobb.navn, d.nøkkel);
+    const a = tilMin(reg.start);
+    const b = tilMin(reg.slutt);
+    if (a === null && b === null) return;
+    const tlA = d.blokker[0].s;
+    const tlB = d.blokker[d.blokker.length - 1].e;
+    const sig = `${hm(tlA)}-${hmUt(tlB, d.dato)}`;
+    if (reg.tl && reg.tl.t === sig) return;
+    const minA = tlA.getHours() * 60 + tlA.getMinutes();
+    const minB = Math.round((+tlB - +d.dato) / MIN);
+    const avvik = (a !== null && Math.abs(a - minA) >= TL_AVVIK_MIN) || (b !== null && Math.abs(b - minB) >= TL_AVVIK_MIN);
+    if (!avvik) return;
+    sett.push({ d, reg, sig, tekst: `${UKEDAG[d.dato.getDay()]} ${dm(d.dato)}: dine ${reg.start || "–"}–${reg.slutt || "–"} · tidslinje ${hm(tlA)}–${hmUt(tlB, d.dato)}` });
+  });
+  if (!sett.length) return;
+  const lagre = (x, v) => {
+    const r = x.reg;
+    if (v === "bruk") {
+      settReg(jobb.navn, x.d.nøkkel, { start: "", slutt: "", lunsj: r.lunsj, linjer: r.linjer, tl: { t: x.sig, v, man: { start: r.start, slutt: r.slutt } } });
+    } else settReg(jobb.navn, x.d.nøkkel, { start: r.start, slutt: r.slutt, lunsj: r.lunsj, linjer: r.linjer, tl: { t: x.sig, v } });
+  };
+  const a = new Alert();
+  a.title = `Tidslinjen avviker fra stemplingene dine (${sett.length})`;
+  a.message = sett.slice(0, 8).map(x => "• " + x.tekst).join("\n") + (sett.length > 8 ? `\n… og ${sett.length - 8} til` : "") + "\n\nDine egne tider brukes inntil du bestemmer noe annet.";
+  a.addAction("Behold mine stemplinger (anbefalt)");
+  a.addAction("Gå gjennom én og én");
+  a.addAction("Bruk tidslinjens tider på alle");
+  a.addCancelAction("Bestem senere");
+  const v = await a.present();
+  if (v === 0) sett.forEach(x => lagre(x, "behold"));
+  else if (v === 2) sett.forEach(x => lagre(x, "bruk"));
+  else if (v === 1) {
+    for (const x of sett) {
+      const b = new Alert();
+      b.title = `${UKEDAG[x.d.dato.getDay()]} ${dm(x.d.dato)}`;
+      b.message = `Du stemplet ${x.reg.start || "–"}–${x.reg.slutt || "–"}\nTidslinjen viser ${x.sig}`;
+      b.addAction("Behold mine tider");
+      b.addAction("Bruk tidslinjens tider");
+      b.addCancelAction("Spør igjen senere");
+      const w = await b.present();
+      if (w === 0) lagre(x, "behold");
+      else if (w === 1) lagre(x, "bruk");
+      else if (w === -1) break;
+    }
+  }
+}
+
+async function tidslinjeØkt(innst0, lås = null, utenTl = false) {
+  const uten = !!utenTl || !!(lås && lås.e.utenTidslinje);
   let innst = innst0;
   let jsonData;
   let sti = null;
   let per;
   let jobb;
-  if (lås) {
+  if (uten && !lås) {
+    // Uten tidslinje: bare det som er registrert og stemplet manuelt
+    jsonData = { semanticSegments: [] };
+  } else if (lås) {
     // Låst periode: bruker øyeblikksbildet (tidslinjeutsnitt og innstillinger som ble brukt)
     innst = Object.assign({}, innst0, lås.snap.innst);
     jsonData = lås.e.tidslinje;
@@ -6060,7 +6127,7 @@ async function tidslinjeØkt(innst0, lås = null) {
   }
   const alleBesøk = lesBesøk(jsonData);
   const rute = lesRute(jsonData);
-  if (!alleBesøk.length) {
+  if (!alleBesøk.length && !uten) {
     await melding("Ingen besøk funnet", "Filen inneholdt ingen steder jeg kjenner igjen.");
     return;
   }
@@ -6070,7 +6137,11 @@ async function tidslinjeØkt(innst0, lås = null) {
   if (!lås) {
     per = await velgPeriode();
     if (!per) return;
-    jobb = await velgJobb(innst, klynger);
+    if (uten) {
+      const navn = await finnSted(innst, null);
+      if (!navn) return;
+      jobb = innst.steder.find(s => s.navn === navn) || { navn };
+    } else jobb = await velgJobb(innst, klynger);
     if (!jobb) return;
     innst.sisteJobb = jobb.navn;
     lagreInnst(innst);
@@ -6086,7 +6157,7 @@ async function tidslinjeØkt(innst0, lås = null) {
       låsOpp(lk);
     }
     if (!per.sett && !(await sjekkLogg(jobb.navn, per))) return;
-    if (!innst.hjem) {
+    if (!innst.hjem && !uten) {
       const h = await velgHjem(innst, klynger);
       if (!h) await melding("Uten hjem", "Da hopper jeg over spørsmålene om reise via andre steder.");
     }
@@ -6137,6 +6208,7 @@ async function tidslinjeØkt(innst0, lås = null) {
     if (d.før) d.før.steder.forEach(s => stedKandidater.push({ loc: s.loc }));
     d.hull.forEach(h => h.steder.forEach(s => stedKandidater.push({ loc: s.loc })));
   });
+  if (!lås && !uten) await godkjennTidslinje(rå, jobb);
   if (!lås) await stillSpørsmål(rå, svar, innst, jobb.navn);
   await byggStedTekster(rå, innst);
   await oppdaterStedsindeks(rå, innst, jobb.navn);
@@ -6222,7 +6294,7 @@ async function tidslinjeØkt(innst0, lås = null) {
   const låsNå = async () => {
     beregn();
     if (erLåst()) return;
-    låsPeriode(jobb, per, innst, jsonData, manuell, svar, S, dager);
+    låsPeriode(jobb, per, innst, jsonData, manuell, svar, S, dager, uten);
     await melding("🔒 Perioden er låst", "Timer og tider er lagret slik de ble sendt. Åpne den igjen under «Innsendte perioder» (eller velg samme periode). Trenger du å rette noe, kan du låse opp.");
   };
   const låsKnapp = async () => {
@@ -6267,8 +6339,8 @@ async function tidslinjeØkt(innst0, lås = null) {
       test: TESTMODUS,
       forrige: sammenlignTekst(jobb.navn, nf.fra, S, dager),
       antallAvvik: lås ? 0 : finnAvvik(dager, jobb.navn, per).length,
-      dataTil: alleBesøk[alleBesøk.length - 1].end,
-      datafil: sti ? sti.split("/").pop() : "låst kopi",
+      dataTil: alleBesøk.length ? alleBesøk[alleBesøk.length - 1].end : null,
+      datafil: sti ? sti.split("/").pop() : uten ? "uten tidslinje" : "låst kopi",
       låst: erLåst() ? (hentLås(jobb.navn, nf.fra, nf.til) || lås.e) : null,
       låsModus: !!lås,
       notat: nøk => {
@@ -6475,7 +6547,7 @@ async function tidslinjeØkt(innst0, lås = null) {
       beregn();
       const a = new Alert();
       a.title = `${TESTMODUS ? "🧪 " : ""}${jobb.navn}: ${tidMs(S.timer)}`;
-      a.message = `${dm(per.fra)} – ${dmy(sisteDag)} · ${dager.filter(d => !d.hopp).length} dager${innst.sats ? " · " + kr(S.sum) : ""}\nData t.o.m. ${dmy(alleBesøk[alleBesøk.length - 1].end)}${sammenlignTekst(jobb.navn, nf.fra, S, dager) ? "\n" + sammenlignTekst(jobb.navn, nf.fra, S, dager) : ""}`;
+      a.message = `${dm(per.fra)} – ${dmy(sisteDag)} · ${dager.filter(d => !d.hopp).length} dager${innst.sats ? " · " + kr(S.sum) : ""}${alleBesøk.length ? "\nData t.o.m. " + dmy(alleBesøk[alleBesøk.length - 1].end) : "\nUten tidslinje"}${sammenlignTekst(jobb.navn, nf.fra, S, dager) ? "\n" + sammenlignTekst(jobb.navn, nf.fra, S, dager) : ""}`;
       const valg = [
         ["Se oversikt (kort og kart)", "oversikt"],
         ["Dager: endre, rute, notat og bilder", "dager"],
