@@ -122,6 +122,15 @@ async function last() {
       les("sjef/forslag.json", []), les("sjef/notater.json", []), les("sjef/prosjekter.json", []), les("ansatt/bilder.json", []), les("ansatt/prosjektnotater.json", []),
     ]);
     S.linjer = l.data || {}; S.prosjekter = p.data || []; S.svar = sv.data || {};
+    S.ordrer = []; S.ordreSha = {};
+    try {
+      const lr = await gh("GET", "ordrer");
+      if (lr.ok) {
+        const ls = (await lr.json()).filter(x => /^o\w+\.json$/.test(x.name));
+        const os = await Promise.all(ls.map(x => les("ordrer/" + x.name, null)));
+        os.forEach((x, i) => { if (x.data && !x.data.slettet) { S.ordrer.push(x.data); S.ordreSha[x.data.id] = x.sha; } });
+      }
+    } catch (e) {}
     S.forslag = f.data || []; S.notater = n.data || []; S.sjefPros = sp.data || []; S.bilderA = Array.isArray(ba.data) ? ba.data : []; S.notaterA = Array.isArray(na.data) ? na.data : [];
   } catch (e) { S.feil = e.message || String(e); }
   S.laster = false; teg();
@@ -168,15 +177,17 @@ function teg() {
   const v = $("#verktoy"), a = $("#app");
   $("#tittel").textContent = S.valgt ? S.valgt : "Prosjekter";
   if (!cfg) { v.innerHTML = ""; return innlogging(); }
-  v.innerHTML = (S.valgt ? `<button class="lys liten" id="tilb">‹ ${S.rapport ? "Prosjekt" : "Alle"}</button> ` : "") + '<button class="lys liten" id="opp">↻</button> <button class="lys liten" id="ut">Logg ut</button>';
+  v.innerHTML = (S.valgt ? "" : `<button class="lys liten" id="ord">${S.visOrdrer ? "Prosjekter" : "Ordrer"}</button> `) + (S.valgt ? `<button class="lys liten" id="tilb">‹ ${S.rapport ? "Prosjekt" : "Alle"}</button> ` : "") + '<button class="lys liten" id="opp">↻</button> <button class="lys liten" id="ut">Logg ut</button>';
   const tb = $("#tilb"); if (tb) tb.onclick = () => { if (S.rapport) S.rapport = null; else S.valgt = null; teg(); };
   $("#opp").onclick = last;
+  const ob = $("#ord"); if (ob) ob.onclick = () => { S.visOrdrer = !S.visOrdrer; S.ordre = null; teg(); };
   $("#ut").onclick = () => { if (confirm("Logge ut? Tokenet fjernes fra denne nettleseren.")) { localStorage.removeItem(LS); cfg = null; teg(); } };
   let h = "";
   if (S.feil) h += `<div class="feil">${esc(S.feil)}</div>`;
   if (S.laster) h += '<div class="tom">Henter …</div>';
   a.innerHTML = h;
   if (S.laster) return;
+  if (!S.valgt && S.visOrdrer) { $("#tittel").textContent = "Ordrer"; a.insertAdjacentHTML("beforeend", S.ordre ? ordreForm() : ordreListe()); bindOrdre(); return; }
   if (S.valgt && S.rapport) a.insertAdjacentHTML("beforeend", rapportSide(S.valgt)); else if (S.valgt) a.insertAdjacentHTML("beforeend", prosjektSide(S.valgt)); else a.insertAdjacentHTML("beforeend", oversikt());
   bind();
   if (S.valgt && S.rapport) bindRapport();
@@ -440,6 +451,127 @@ async function lastOppBilde(id, fil) {
   c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height);
   const b64 = c.toDataURL("image/jpeg", 0.8).split(",")[1];
   await skrivFil(`sjef/bilder/${id}.jpg`, b64, null, `bilde ${id}`);
+}
+
+// ---------- Ordrer ----------
+const ORDRESTATUS = [["ny", "Ikke påbegynt"], ["tilbud", "Tilbud gitt"], ["bekreftet", "Bekreftet"], ["igang", "Igangsatt"], ["ferdig", "Ferdig"]];
+const stNavn = s => (ORDRESTATUS.find(x => x[0] === s) || [0, s])[1];
+const idagO = () => new Date().toISOString().slice(0, 10);
+const datoNo = d => (d ? d.slice(8, 10) + "." + d.slice(5, 7) + "." + d.slice(0, 4) : "");
+S.ordrer = []; S.ordreSha = {}; S.ordreBlob = {}; S.ordreFilter = "aktive"; S.ordreNye = [];
+function ordreListe() {
+  const f = S.ordreFilter;
+  const tk = (S.ordreSok || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const r = S.ordrer.filter(o => {
+    if (f === "aktive" && o.status === "ferdig") return false;
+    if (f === "ferdig" && o.status !== "ferdig") return false;
+    const h = [o.kunde.navn, o.kunde.tlf, o.kunde.epost, o.kunde.adresse, o.tekst, o.pris, o.prosjekt, (o.notater || []).map(n => n.t).join(" "), (o.bilder || []).map(b => b.k).join(" ")].join(" ").toLowerCase();
+    return tk.every(k => h.includes(k));
+  }).sort((a, b) => (a.frist && b.frist && a.frist !== b.frist ? (a.frist < b.frist ? -1 : 1) : a.frist && !b.frist ? -1 : !a.frist && b.frist ? 1 : b.endret - a.endret));
+  let h = `<div class="rad"><select id="ofil" style="width:auto;margin:0"><option value="aktive" ${f === "aktive" ? "selected" : ""}>Aktive</option><option value="alle" ${f === "alle" ? "selected" : ""}>Alle</option><option value="ferdig" ${f === "ferdig" ? "selected" : ""}>Ferdige</option></select><button id="onyn">+ Ny ordre</button></div><input type="search" id="osok" placeholder="Søk i ordrer …" value="${esc(S.ordreSok || "")}" style="margin-top:10px"><div id="olst">`;
+  r.forEach(o => {
+    const sen = o.frist && o.frist < idagO() && o.status !== "ferdig" && o.status !== "igang";
+    const m = [o.kunde.adresse, o.frist ? `<span style="${sen ? "color:#d93025;font-weight:600" : ""}">Frist ${datoNo(o.frist)}</span>` : "", o.pris, (o.bilder || []).length ? (o.bilder.length + " bilde" + (o.bilder.length > 1 ? "r" : "")) : "", o.prosjekt ? "Prosjekt: " + esc(o.prosjekt) : ""].filter(Boolean);
+    h += `<div class="kort trykk" data-o="${esc(o.id)}"><div class="rad"><span class="stor">${esc(o.kunde.navn || "(uten navn)")}</span><span class="merke">${esc(stNavn(o.status))}</span></div>${o.tekst ? `<div class="mu">${esc(o.tekst.length > 90 ? o.tekst.slice(0, 90) + "…" : o.tekst)}</div>` : ""}<div class="mu">${m.join(" · ")}</div></div>`;
+  });
+  if (!r.length) h += `<div class="tom">${S.ordrer.length ? "Ingen treff" : "Ingen ordrer ennå."}</div>`;
+  return h + "</div>";
+}
+function ordreForm() {
+  const o = S.ordre;
+  const bl = o.bilder || [];
+  let h = `<button class="lys liten" id="otilb">‹ Alle ordrer</button>
+  <div class="kort"><h3 style="margin-top:0">Kunde</h3>
+  <label>Navn</label><input id="kn" value="${esc(o.kunde.navn)}">
+  <label>Telefon ${o.kunde.tlf ? `<a href="tel:${esc(o.kunde.tlf.replace(/[^\d+]/g, ""))}">ring</a>` : ""}</label><input id="kt" type="tel" value="${esc(o.kunde.tlf)}">
+  <label>E-post ${o.kunde.epost ? `<a href="mailto:${esc(o.kunde.epost)}">send</a>` : ""}</label><input id="ke" type="email" value="${esc(o.kunde.epost)}">
+  <label>Adresse ${o.kunde.adresse ? `<a target="_blank" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.kunde.adresse)}">kart</a>` : ""}</label><input id="ka" value="${esc(o.kunde.adresse)}"></div>
+  <div class="kort"><h3 style="margin-top:0">Ordre</h3>
+  <label>Beskrivelse</label><textarea id="ot" rows="4">${esc(o.tekst)}</textarea>
+  <div class="rad" style="gap:10px"><div style="flex:1"><label>Ønsket ferdig</label><input id="of" type="date" value="${esc(o.frist)}"></div><div style="flex:1"><label>Pris / anslag</label><input id="op" value="${esc(o.pris)}"></div></div>
+  <label>Status</label>${`<select id="os">${ORDRESTATUS.map(x => `<option value="${x[0]}" ${o.status === x[0] ? "selected" : ""}>${x[1]}</option>`).join("")}</select>`}
+  ${o.prosjekt ? `<div class="mu">Prosjekt: <a href="#" id="oprosj">${esc(o.prosjekt)}</a></div>` : o.status !== "ferdig" ? `<button class="lys" id="ostart">Sett i gang (opprett prosjekt)</button><div class="mu">Prosjektet opprettes hos den ansatte ved neste synk.</div>` : ""}</div>
+  <div class="kort"><h3 style="margin-top:0">Bilder</h3><div class="bilder">`;
+  bl.forEach((b, i) => { h += `<figure><img data-bild="${esc(b.id)}" style="width:100%;border-radius:8px;background:#eee;min-height:60px"><input data-bk="${i}" value="${esc(b.k || "")}" placeholder="Kommentar"><button class="rod liten" data-bs="${i}">Fjern</button></figure>`; });
+  S.ordreNye.forEach((n, i) => { h += `<figure><img src="${n.url}" style="width:100%;border-radius:8px"><input data-nk="${i}" value="${esc(n.k || "")}" placeholder="Kommentar"><button class="rod liten" data-ns="${i}">Fjern</button></figure>`; });
+  h += `</div><input type="file" id="ofil2" accept="image/*" multiple style="border:0"></div>
+  <div class="kort"><h3 style="margin-top:0">Notater</h3>`;
+  (o.notater || []).forEach((n, i) => { h += `<textarea data-nt="${i}" rows="2">${esc(n.t)}</textarea><button class="rod liten" data-nd="${i}">Slett notat</button>`; });
+  h += `<div><button class="lys" id="onn">+ Notat</button></div></div>
+  <div class="knapper"><button class="rod" id="osl">Slett ordren</button><button id="olagre">Lagre</button></div><div id="ofeil" class="mu" style="color:#d93025"></div>`;
+  return h;
+}
+function ordreLesSkjema() {
+  const o = S.ordre, g = id => { const e = document.getElementById(id); return e ? e.value : null; };
+  if (g("kn") === null) return;
+  o.kunde = { navn: g("kn").trim(), tlf: g("kt").trim(), epost: g("ke").trim(), adresse: g("ka").trim() };
+  o.tekst = g("ot"); o.frist = g("of"); o.pris = g("op").trim(); o.status = g("os");
+  document.querySelectorAll("[data-bk]").forEach(e => { o.bilder[+e.dataset.bk].k = e.value; });
+  document.querySelectorAll("[data-nk]").forEach(e => { S.ordreNye[+e.dataset.nk].k = e.value; });
+  document.querySelectorAll("[data-nt]").forEach(e => { o.notater[+e.dataset.nt].t = e.value; });
+}
+async function ordreBlobs() {
+  for (const b of (S.ordre.bilder || [])) {
+    if (!S.ordreBlob[b.id]) {
+      try { const r = await gh("GET", `ordrer/bilder/${b.id}.jpg`, null, true); if (r.ok) S.ordreBlob[b.id] = URL.createObjectURL(await r.blob()); } catch (e) {}
+    }
+    const im = document.querySelector(`img[data-bild="${b.id}"]`); if (im && S.ordreBlob[b.id]) im.src = S.ordreBlob[b.id];
+  }
+}
+async function ordreLagre(o) {
+  o.endret = Date.now();
+  for (const n of S.ordreNye) {
+    await skrivFil(`ordrer/bilder/${n.id}.jpg`, n.b64, null, "ordrebilde " + n.id);
+    o.bilder.push({ id: n.id, k: (n.k || "").trim(), r: 0 });
+  }
+  S.ordreNye = [];
+  o.bilder.forEach(b => { b.k = (b.k || "").trim(); });
+  o.notater = (o.notater || []).filter(n => (n.t || "").trim());
+  try { await skrivFil(`ordrer/${o.id}.json`, kod(JSON.stringify(o)), S.ordreSha[o.id] || null, "ordre " + o.id); }
+  catch (e) { if (e.status === 409 || e.status === 422) throw new Error("Ordren er endret av noen andre. Trykk ↻ for å laste på nytt."); throw e; }
+  const r = await les(`ordrer/${o.id}.json`, null); S.ordreSha[o.id] = r.sha;
+  if (!S.ordrer.some(x => x.id === o.id)) S.ordrer.push(o);
+}
+function bindOrdre() {
+  const f = $("#ofil"); if (f) f.onchange = () => { S.ordreFilter = f.value; teg(); };
+  const sk = $("#osok"); if (sk) sk.oninput = () => { S.ordreSok = sk.value; const p = sk.selectionStart; teg(); const n = $("#osok"); n.focus(); n.setSelectionRange(p, p); };
+  const ny = $("#onyn"); if (ny) ny.onclick = () => { S.ordre = { id: "o" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), kunde: { navn: "", tlf: "", epost: "", adresse: "" }, tekst: "", frist: "", pris: "", status: "ny", notater: [], bilder: [], prosjekt: "", opprettet: Date.now(), endret: Date.now(), av: av() }; S.ordreNy = true; S.ordreNye = []; teg(); };
+  document.querySelectorAll("[data-o]").forEach(e => (e.onclick = () => { S.ordre = JSON.parse(JSON.stringify(S.ordrer.find(o => o.id === e.dataset.o))); S.ordreNy = false; S.ordreNye = []; teg(); ordreBlobs(); }));
+  if (!S.ordre) return;
+  const feil = t => { $("#ofeil").textContent = t; };
+  $("#otilb").onclick = () => { S.ordre = null; teg(); };
+  const pr = $("#oprosj"); if (pr) pr.onclick = e => { e.preventDefault(); S.visOrdrer = false; S.ordre = null; S.valgt = S.ordre ? null : pr.textContent; teg(); };
+  const rer = () => { ordreLesSkjema(); teg(); ordreBlobs(); };
+  document.querySelectorAll("[data-bs]").forEach(e => (e.onclick = () => { ordreLesSkjema(); S.ordre.bilder.splice(+e.dataset.bs, 1); teg(); ordreBlobs(); }));
+  document.querySelectorAll("[data-ns]").forEach(e => (e.onclick = () => { ordreLesSkjema(); S.ordreNye.splice(+e.dataset.ns, 1); teg(); ordreBlobs(); }));
+  document.querySelectorAll("[data-nd]").forEach(e => (e.onclick = () => { ordreLesSkjema(); S.ordre.notater.splice(+e.dataset.nd, 1); teg(); ordreBlobs(); }));
+  $("#onn").onclick = () => { ordreLesSkjema(); S.ordre.notater.push({ id: "n" + Date.now().toString(36), t: "", ts: Date.now() }); teg(); ordreBlobs(); };
+  $("#ofil2").onchange = async ev => {
+    ordreLesSkjema();
+    for (const fil of ev.target.files) {
+      const bm = await createImageBitmap(fil), q = Math.min(1, 1000 / Math.max(bm.width, bm.height));
+      const c = document.createElement("canvas"); c.width = Math.round(bm.width * q); c.height = Math.round(bm.height * q);
+      c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height);
+      const url = c.toDataURL("image/jpeg", 0.8);
+      S.ordreNye.push({ id: "b" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), url, b64: url.split(",")[1], k: "" });
+    }
+    teg(); ordreBlobs();
+  };
+  const lagre = async (ekstra) => {
+    ordreLesSkjema();
+    if (!S.ordre.kunde.navn) return feil("Skriv inn kundens navn.");
+    try { if (ekstra) ekstra(S.ordre); await ordreLagre(S.ordre); S.ordre = null; teg(); } catch (e) { feil(e.message || String(e)); }
+  };
+  $("#olagre").onclick = () => lagre();
+  const st = $("#ostart"); if (st) st.onclick = () => lagre(o => { o.status = "igang"; });
+  $("#osl").onclick = async () => {
+    if (!confirm("Slette ordren?")) return;
+    try {
+      const o = { id: S.ordre.id, slettet: true, endret: Date.now(), kunde: {}, notater: [], bilder: [] };
+      await skrivFil(`ordrer/${o.id}.json`, kod(JSON.stringify(o)), S.ordreSha[o.id] || null, "slett ordre " + o.id);
+      S.ordrer = S.ordrer.filter(x => x.id !== o.id); S.ordre = null; teg();
+    } catch (e) { feil(e.message || String(e)); }
+  };
 }
 
 if (cfg) last(); else teg();

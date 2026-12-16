@@ -1614,7 +1614,8 @@ async function leggTilBilde(sted, nøk, kilde) {
   return !!(await leggTilBildeMed(sted, nøk, kilde, pu));
 }
 // Henter bildet (kamera eller bibliotek) og knytter det til prosjektet. Returnerer id eller null.
-async function leggTilBildeMed(sted, nøk, kilde, pu) {
+// Henter et bilde fra kamera/bibliotek og lagrer fil + miniatyr. Gir id eller null.
+async function skaffBildeFil(kilde) {
   let img = null;
   try {
     img = kilde === "kamera" ? await Photos.fromCamera() : await Photos.fromLibrary();
@@ -1626,6 +1627,11 @@ async function leggTilBildeMed(sted, nøk, kilde, pu) {
   const id = "b" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
   fm.write(bildeSti(id, false), Data.fromJPEG(skalerBilde(img, 1000), 0.8));
   fm.write(bildeSti(id, true), Data.fromJPEG(skalerBilde(img, 360), 0.7));
+  return id;
+}
+async function leggTilBildeMed(sted, nøk, kilde, pu) {
+  const id = await skaffBildeFil(kilde);
+  if (!id) return null;
   const n = hentNotat(sted, nøk);
   n.bilder.push(pu.f ? { id, p: "", u: "", k: "", f: true } : pu.p ? { id, p: pu.p, u: pu.u || "", k: "" } : { id, p: "", u: "", k: "" });
   settNotat(sted, nøk, n);
@@ -2739,6 +2745,15 @@ async function prosjektRapportDialog(sted, innst, per) {
           : [];
     })
   );
+  // Ordren (kunde, beskrivelse, notater og bilder) følger med på første dag i prosjektet
+  data.forEach(pr => {
+    const ord = ordreForProsjekt(pr.navn);
+    if (!ord || !pr.dagDetalj.length || bv > 1) return;
+    const r = ordreRapport(ord, bv === 0);
+    const dg0 = pr.dagDetalj[0];
+    dg0.tekst = [r.tekst, dg0.tekst].filter(Boolean).join("\n");
+    dg0.bilder = r.bilder.concat(dg0.bilder || []);
+  });
   const tot = data.reduce((t, x) => t + x.min, 0);
   const alleDatoer = data.flatMap(x => x.linjer.map(l => l.dato)).sort((x, y) => x - y);
   const c = {
@@ -2897,6 +2912,7 @@ function forsideData(sted, innst) {
       ["notat", "Notat og bilder i dag", "tekst og bilder", false],
       ["reg", "Registrering", "andre dager, prosjekter", false],
       ["sok", "Søk", "notater, bilder, kunder, steder", false],
+      ["ordre", "Ordrer", "kunder og bestillinger", false],
       ["rapporter", "Rapporter", "prosjekt, logg, timeliste", false],
       ...(synkAktiv(innst) && ventendeForslag().length ? [["forslag", `Forslag fra sjef (${ventendeForslag().length})`, "godkjenn eller avslå", true]] : []),
       ["tidslinje", "Tidslinje", "importer og se oversikt", false],
@@ -3509,9 +3525,17 @@ im.src=D.img;bar();
 }
 
 // Åpner tegneside for ett bilde. Tegningen bakes inn i bildet; originalen beholdes og tegningen kan endres senere.
-async function tegneBilde(sted, nøk, id) {
+function bilderKontekst(sted, nøk, ordreId) {
+  if (ordreId) {
+    const o = hentOrdre(ordreId);
+    return o ? { liste: o.bilder, lagre: () => lagreOrdre(o) } : null;
+  }
   const n = hentNotat(sted, nøk);
-  const e = n.bilder.find(b => b.id === id);
+  return { liste: n.bilder, lagre: () => settNotat(sted, nøk, n) };
+}
+async function tegneBilde(sted, nøk, id, ordreId) {
+  const k1 = bilderKontekst(sted, nøk, ordreId);
+  const e = k1 && k1.liste.find(b => b.id === id);
   if (!e) return false;
   const orig = bildeOrig(id);
   if (!fm.fileExists(orig)) fm.write(orig, fm.read(bildeSti(id, false)));
@@ -3538,16 +3562,16 @@ async function tegneBilde(sted, nøk, id) {
   fm.write(bildeSti(id, false), Data.fromJPEG(ut, 0.85));
   fm.write(bildeSti(id, true), Data.fromJPEG(skalerBilde(ut, 360), 0.7));
   tumCache[id] = undefined;
-  const n2 = hentNotat(sted, nøk);
-  const e2 = n2.bilder.find(b => b.id === id);
+  const k2 = bilderKontekst(sted, nøk, ordreId);
+  const e2 = k2 && k2.liste.find(b => b.id === id);
   if (!e2) return false;
   if (sist.length) e2.t = sist;
   else delete e2.t;
   e2.r = (e2.r || 0) + 1;
   // partneren i et før/etter-par må også sendes på nytt
-  const partner = n2.bilder.find(b => b.id === (e2.fo || e2.pf));
+  const partner = k2.liste.find(b => b.id === (e2.fo || e2.pf));
   if (partner) partner.r = (partner.r || 0) + 1;
-  settNotat(sted, nøk, n2);
+  k2.lagre();
   return true;
 }
 
@@ -3838,6 +3862,473 @@ async function søkSide(innst) {
   await tøm();
 }
 
+// ===== Ordrer: kunder og bestillinger som ikke er igangsatt ennå =====
+const ORDREFIL = () => fm.joinPath(NOTATDIR(), "ordrer.json");
+const ORDRESTATUS = [
+  ["ny", "Ikke påbegynt"],
+  ["tilbud", "Tilbud gitt"],
+  ["bekreftet", "Bekreftet"],
+  ["igang", "Igangsatt"],
+  ["ferdig", "Ferdig"],
+];
+let ordreData = null;
+function lastOrdrer() {
+  if (ordreData) return ordreData;
+  ordreData = { ordrer: [] };
+  try {
+    if (fm.fileExists(ORDREFIL())) {
+      const o = JSON.parse(fm.readString(ORDREFIL()));
+      if (o && Array.isArray(o.ordrer)) ordreData = o;
+    }
+  } catch (e) {}
+  ordreData.ordrer.forEach(normOrdre);
+  return ordreData;
+}
+function normOrdre(o) {
+  o.kunde = Object.assign({ navn: "", tlf: "", epost: "", adresse: "" }, o.kunde || {});
+  o.tekst = o.tekst || "";
+  o.frist = o.frist || "";
+  o.pris = o.pris || "";
+  o.status = ORDRESTATUS.some(s => s[0] === o.status) ? o.status : "ny";
+  o.notater = Array.isArray(o.notater) ? o.notater : [];
+  o.bilder = Array.isArray(o.bilder) ? o.bilder : [];
+  o.prosjekt = o.prosjekt || "";
+  o.endret = o.endret || Date.now();
+  return o;
+}
+function lagreOrdreFil() {
+  if (!fm.fileExists(NOTATDIR())) fm.createDirectory(NOTATDIR(), true);
+  fm.writeString(ORDREFIL(), JSON.stringify(lastOrdrer()));
+}
+const hentOrdre = id => lastOrdrer().ordrer.find(o => o.id === id && !o.slettet) || null;
+function lagreOrdre(o) {
+  o.endret = Date.now();
+  lagreOrdreFil();
+}
+function nyOrdreObj(innst) {
+  const o = normOrdre({
+    id: "o" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36),
+    opprettet: Date.now(),
+    av: (innst && innst.ansatt) || "",
+  });
+  lastOrdrer().ordrer.push(o);
+  lagreOrdre(o);
+  return o;
+}
+function slettOrdre(id) {
+  const d = lastOrdrer();
+  const o = d.ordrer.find(x => x.id === id);
+  if (!o) return;
+  o.bilder.forEach(b => fjernBildefiler(b.id));
+  const i = d.ordrer.indexOf(o);
+  d.ordrer[i] = { id, slettet: true, endret: Date.now(), kunde: {}, notater: [], bilder: [] };
+  lagreOrdreFil();
+}
+// Oppdaterer en ordre fra siden (skjemafelt, notater, bilder), uten å røre prosjektkobling
+function ordreOppdater(inn) {
+  const o = hentOrdre(inn && inn.id);
+  if (!o) return null;
+  const s = (x, n) => String(x == null ? "" : x).slice(0, n);
+  o.kunde = { navn: s(inn.kunde && inn.kunde.navn, 120).trim(), tlf: s(inn.kunde && inn.kunde.tlf, 40).trim(), epost: s(inn.kunde && inn.kunde.epost, 120).trim(), adresse: s(inn.kunde && inn.kunde.adresse, 200).trim() };
+  o.tekst = s(inn.tekst, 4000);
+  o.frist = /^\d{4}-\d{2}-\d{2}$/.test(inn.frist || "") ? inn.frist : "";
+  o.pris = s(inn.pris, 40).trim();
+  if (ORDRESTATUS.some(x => x[0] === inn.status)) o.status = inn.status;
+  o.notater = (inn.notater || []).map(n => ({ id: s(n.id, 30), t: s(n.t, 4000), ts: n.ts || Date.now() })).filter(n => n.t.trim());
+  const gml = o.bilder;
+  o.bilder = (inn.bilder || [])
+    .filter(b => b && b.id)
+    .map(b => {
+      const g = gml.find(x => x.id === b.id) || {};
+      const ut = { id: b.id, k: s(b.k, 500).trim(), r: g.r || 0 };
+      if (g.t) ut.t = g.t;
+      return ut;
+    });
+  gml.forEach(b => {
+    if (!o.bilder.some(x => x.id === b.id)) fjernBildefiler(b.id);
+  });
+  lagreOrdre(o);
+  return o;
+}
+// Gjør ordren til et prosjekt (navn = kunde)
+function startOrdre(o) {
+  const m = lastMan();
+  const forrigeSiste = m.siste;
+  const base = (o.kunde.navn || "").trim() || "Ordre";
+  let navn = base;
+  let i = 2;
+  while (lastOrdrer().ordrer.some(x => x.id !== o.id && !x.slettet && x.prosjekt === navn)) navn = `${base} (${i++})`;
+  noterProsjekt(navn, "");
+  m.siste = forrigeSiste;
+  lagreMan();
+  o.prosjekt = navn;
+  o.status = "igang";
+  lagreOrdre(o);
+  return navn;
+}
+// Ordre som hører til et prosjekt, til rapporten
+function ordreForProsjekt(navn) {
+  return lastOrdrer().ordrer.find(o => !o.slettet && o.prosjekt === navn) || null;
+}
+function ordreRapport(o, medBilder) {
+  const tekst = [
+    "Ordre: " + [o.kunde.navn, o.kunde.adresse].filter(Boolean).join(", "),
+    o.tekst,
+    ...o.notater.map(n => n.t),
+  ].filter(Boolean).join("\n");
+  const bilder = medBilder
+    ? o.bilder
+        .map(b => {
+          try {
+            return { b: fm.read(bildeSti(b.id, false)).toBase64String(), k: b.k };
+          } catch (e) {
+            return null;
+          }
+        })
+        .filter(Boolean)
+    : [];
+  return { tekst, bilder };
+}
+
+const ORDRE_CSS = `
+.od .kort2 h3{margin-bottom:6px}
+.od .st{display:inline-block;font-size:12px;padding:2px 8px;border-radius:10px;background:var(--grå);color:var(--mut)}
+.od .st.igang{background:var(--acc2);color:var(--acc)}
+.od .oc{background:var(--kort);border-radius:14px;padding:12px;margin:0 0 10px}
+.od .oc .t{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600}
+.od .oc .m{color:var(--mut);font-size:13px;margin-top:3px}
+.od .oc .fr.sen{color:#ff453a;font-weight:600}
+.od .felt{margin:0 0 8px}
+.od .felt label{display:block;font-size:12px;color:var(--mut);margin:0 0 3px}
+.od .m2{display:flex;gap:6px}
+.od .m2 .knapp2{margin:0;flex:0 0 auto;padding:9px 12px}
+.od input[type=tel],.od input[type=email]{font:inherit;width:100%;padding:9px 10px;border:0;border-radius:10px;background:var(--grå);color:var(--fg);min-height:40px;-webkit-appearance:none}
+.od label.lite{display:block}
+.od input[type=date]{font:inherit;width:100%;padding:9px 10px;border:0;border-radius:10px;background:var(--grå);color:var(--fg);min-height:40px}
+.od .rad3{display:flex;gap:6px;margin:0 0 10px}
+.od .rad3>*{flex:1;min-width:0}
+.od h1{font-size:26px;margin:0 0 8px}
+.od .tilb{color:var(--acc);margin:0 0 10px;display:inline-block}
+`;
+
+function byggOrdreHtml(D, y) {
+  const data = JSON.stringify(D).replace(/</g, "\\u003c");
+  return String.raw`<!doctype html><html lang="nb"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>
+${OVERSIKT_CSS}
+${DAGSIDE_CSS}
+${ORDRE_CSS}
+</style></head><body class="ds od"><div id="app"></div><div id="ark"></div>
+<script>
+var D = ${data};
+var Y0 = ${Math.max(0, Math.round(y || 0))};
+var O = null, F = D.f || "aktive", Q = D.q || "", bOpen = (D.bild === undefined || D.bild === null || D.bild < 0) ? null : D.bild, slettKlar = "", tim = null, nb = false;
+var STATUS = D.status;
+function esc(t){return String(t==null?"":t).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function nav(type,obj){var u="tidpaasted://"+type+"?d="+encodeURIComponent(JSON.stringify(obj||{}))+"&y="+Math.round(window.scrollY)+"&t="+Date.now();(window.__nav||function(x){location.href=x})(u)}
+function snap(){return O}
+function lagre(){clearTimeout(tim);tim=setTimeout(function(){nav("lagre",{o:snap(),f:F,q:Q})},450)}
+function handling(type,x){clearTimeout(tim);nav(type,{o:O?snap():null,x:x||{},f:F,q:Q})}
+function iDag(){var d=new Date();return d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2)}
+function dato(d){return d?d.slice(8,10)+"."+d.slice(5,7)+"."+d.slice(0,4):""}
+function stNavn(s){for(var i=0;i<STATUS.length;i++)if(STATUS[i][0]===s)return STATUS[i][1];return s}
+function liste(){
+  var tk=Q.toLowerCase().split(/\s+/).filter(Boolean);
+  var r=D.ordrer.filter(function(o){
+    if(F==="aktive"&&o.status==="ferdig")return false;
+    if(F==="ferdig"&&o.status!=="ferdig")return false;
+    var h=[o.kunde.navn,o.kunde.tlf,o.kunde.epost,o.kunde.adresse,o.tekst,o.pris,o.prosjekt,o.notater.map(function(n){return n.t}).join(" "),o.bilder.map(function(b){return b.k}).join(" ")].join(" ").toLowerCase();
+    return tk.every(function(k){return h.indexOf(k)>=0});
+  });
+  r.sort(function(a,b){if(a.frist&&b.frist&&a.frist!==b.frist)return a.frist<b.frist?-1:1;if(a.frist&&!b.frist)return -1;if(!a.frist&&b.frist)return 1;return b.endret-a.endret});
+  return r;
+}
+function tegnListe(){
+  var h='<h1>Ordrer</h1><div class="rad3"><input type="text" id="oq" placeholder="Søk i kunde, adresse, tekst …" value="'+esc(Q)+'"></div>';
+  [["aktive","Aktive"],["alle","Alle"],["ferdig","Ferdige"]].forEach(function(f){h+='<span class="ch'+(F===f[0]?' på':'')+'" data-f="'+f[0]+'">'+f[1]+'</span>'});
+  h+='<div class="knapp2" data-ny="1">+ Ny ordre</div><div id="lst">'+listeHtml()+'</div>';
+  document.getElementById("app").innerHTML=h;
+}
+function listeHtml(){
+  var r=liste(),h="";
+  r.forEach(function(o){
+    var sen=o.frist&&o.frist<iDag()&&o.status!=="ferdig"&&o.status!=="igang";
+    h+='<div class="oc" data-o="'+esc(o.id)+'"><div class="t"><span>'+esc(o.kunde.navn||"(uten navn)")+'</span><span class="st'+(o.status==="igang"?' igang':'')+'">'+esc(stNavn(o.status))+'</span></div>';
+    if(o.tekst)h+='<div class="m">'+esc(o.tekst.length>90?o.tekst.slice(0,90)+"…":o.tekst)+'</div>';
+    var m=[];if(o.kunde.adresse)m.push(esc(o.kunde.adresse));if(o.frist)m.push('<span class="fr'+(sen?' sen':'')+'">Frist '+dato(o.frist)+'</span>');if(o.pris)m.push(esc(o.pris));if(o.bilder.length)m.push(o.bilder.length+' bilde'+(o.bilder.length>1?'r':''));if(o.prosjekt)m.push('Prosjekt: '+esc(o.prosjekt));
+    if(m.length)h+='<div class="m">'+m.join(" · ")+'</div>';
+    h+='</div>';
+  });
+  if(!r.length)h='<div class="lite" style="text-align:center;padding:30px 0">'+(D.ordrer.length?"Ingen treff":"Ingen ordrer ennå. Trykk «Ny ordre».")+'</div>';
+  return h;
+}
+function felt(id,etikett,verdi,type,knapp){
+  return '<div class="felt"><label>'+etikett+'</label>'+(knapp?'<div class="m2">':'')+'<input type="'+(type||"text")+'" id="'+id+'" value="'+esc(verdi)+'" autocomplete="off">'+(knapp?'<span class="knapp2" data-k="'+knapp[0]+'">'+knapp[1]+'</span></div>':'')+'</div>';
+}
+function tegnOrdre(){
+  var h='<span class="tilb" data-tilbake="1">‹ Alle ordrer</span><h1>'+esc(O.kunde.navn||"Ny ordre")+'</h1>';
+  h+='<div class="kort2"><h3>Kunde</h3>'+felt("kn","Navn",O.kunde.navn)+felt("kt","Telefon",O.kunde.tlf,"tel",["ring","Ring"])+felt("ke","E-post",O.kunde.epost,"email",["epost","Send"])+felt("ka","Adresse",O.kunde.adresse,"text",["kart","Kart"])+'</div>';
+  h+='<div class="kort2"><h3>Ordre</h3><div class="felt"><label>Beskrivelse</label><textarea id="ot" placeholder="Hva skal gjøres? Mål, stoff, farge …">'+esc(O.tekst)+'</textarea></div><div class="tidg"><div class="felt"><label>Ønsket ferdig</label><input type="date" id="of" value="'+esc(O.frist)+'"></div>'+felt("op","Pris / anslag",O.pris)+'</div>';
+  h+='<label class="lite">Status</label>';
+  STATUS.forEach(function(s){h+='<span class="ch'+(O.status===s[0]?' på':'')+'" data-s="'+s[0]+'">'+s[1]+'</span>'});
+  if(O.prosjekt)h+='<div class="lite">Prosjekt: '+esc(O.prosjekt)+'</div>';
+  else if(O.status!=="ferdig")h+='<div class="knapp2" data-start="1">Sett i gang – opprett prosjekt</div>';
+  h+='</div>';
+  h+='<div class="kort2"><h3>Bilder</h3><div class="gr">';
+  O.bilder.forEach(function(b,i){h+='<div class="th" data-bi="'+i+'" style="background-image:'+(D.thumbs[b.id]?"url('"+D.thumbs[b.id]+"')":"none")+'">'+(b.k?'<i>✎</i>':'')+'<span>'+esc(b.k||"Bilde "+(i+1))+'</span></div>'});
+  h+='<div class="th pl" data-nytt="1">+ Bilde</div></div></div>';
+  h+='<div class="kort2"><h3>Notater</h3>';
+  O.notater.forEach(function(n,i){h+='<div class="pnotat"><textarea data-nt="'+i+'" placeholder="Notat">'+esc(n.t)+'</textarea><div class="knapp2 r" data-nd="'+i+'" style="margin:0">'+(slettKlar==="n"+i?"Trykk igjen for å slette":"Slett notat")+'</div></div>'});
+  h+='<div class="add2" data-nn="1">+ Notat</div></div>';
+  h+='<div class="knapp2 r" data-slett="1">'+(slettKlar==="o"?"Trykk igjen for å slette ordren":"Slett ordren")+'</div>';
+  document.getElementById("app").innerHTML=h;
+}
+function tegnArk(){
+  var a=document.getElementById("ark"),h="";
+  if(nb){
+    h='<div class="ark"><h2><span>Nytt bilde</span><span style="color:var(--acc)" data-lukk="1">Lukk</span></h2><div class="knapp2" data-kam="kamera">Ta bilde</div><div class="knapp2" data-kam="bibliotek">Velg fra bibliotek</div></div>';
+  } else if(bOpen!==null&&O&&O.bilder[bOpen]){
+    var b=O.bilder[bOpen];
+    h='<div class="ark"><h2><span>Bilde</span><span style="color:var(--acc)" data-lukk="1">Ferdig</span></h2><div class="stor" style="background-image:'+(D.thumbs[b.id]?"url('"+D.thumbs[b.id]+"')":"none")+'"></div>';
+    h+='<div class="knapp2" data-vis="1" style="margin:0 0 6px">Vis i full størrelse</div><div class="knapp2" data-tegn="1" style="margin:0 0 10px">Tegn på bildet (pil, ring, penn)'+(b.t?' ✓':'')+'</div>';
+    h+='<label class="lite">Kommentar</label><textarea id="bk" placeholder="Kommentar til bildet …">'+esc(b.k||"")+'</textarea>';
+    h+='<div class="knapp2 r" data-bd="1">'+(slettKlar==="b"?"Trykk igjen for å slette":"Slett bilde")+'</div></div>';
+  }
+  a.innerHTML=h;
+  document.body.style.overflow=h?"hidden":"";
+}
+function tegn(){if(O)tegnOrdre();else tegnListe();tegnArk()}
+document.addEventListener("input",function(e){
+  var t=e.target,id=t.id;
+  if(id==="oq"){Q=t.value;document.getElementById("lst").innerHTML=listeHtml();return}
+  if(!O)return;
+  if(id==="kn"){O.kunde.navn=t.value;lagre()}
+  else if(id==="kt"){O.kunde.tlf=t.value;lagre()}
+  else if(id==="ke"){O.kunde.epost=t.value;lagre()}
+  else if(id==="ka"){O.kunde.adresse=t.value;lagre()}
+  else if(id==="ot"){O.tekst=t.value;lagre()}
+  else if(id==="of"){O.frist=t.value;lagre()}
+  else if(id==="op"){O.pris=t.value;lagre()}
+  else if(id==="bk"&&bOpen!==null){O.bilder[bOpen].k=t.value;lagre()}
+  else if(t.dataset&&t.dataset.nt!==undefined){O.notater[+t.dataset.nt].t=t.value;lagre()}
+});
+document.addEventListener("click",function(e){
+  var t=e.target.closest("[data-f],[data-ny],[data-o],[data-tilbake],[data-k],[data-s],[data-start],[data-bi],[data-nytt],[data-nd],[data-nn],[data-slett],[data-lukk],[data-kam],[data-vis],[data-tegn],[data-bd]");if(!t)return;var d=t.dataset;
+  if(d.f){F=d.f;tegnListe()}
+  else if(d.ny!==undefined){handling("ny")}
+  else if(d.o){handling("apne",{id:d.o})}
+  else if(d.tilbake!==undefined){handling("tilbake")}
+  else if(d.k){var v=d.k==="ring"?O.kunde.tlf:d.k==="epost"?O.kunde.epost:O.kunde.adresse;if(v)handling(d.k,{v:v})}
+  else if(d.s){O.status=d.s;lagre();tegnOrdre()}
+  else if(d.start!==undefined){handling("start")}
+  else if(d.bi!==undefined){bOpen=+d.bi;slettKlar="";tegnArk()}
+  else if(d.nytt!==undefined){nb=true;tegnArk()}
+  else if(d.nn!==undefined){O.notater.push({id:"n"+Date.now().toString(36),t:"",ts:Date.now()});tegnOrdre();var ta=document.querySelectorAll("[data-nt]");if(ta.length)ta[ta.length-1].focus()}
+  else if(d.nd!==undefined){var i=+d.nd;if(slettKlar==="n"+i){O.notater.splice(i,1);slettKlar="";lagre()}else slettKlar="n"+i;tegnOrdre()}
+  else if(d.slett!==undefined){if(slettKlar==="o")handling("slett");else{slettKlar="o";tegnOrdre()}}
+  else if(d.lukk!==undefined){nb=false;bOpen=null;slettKlar="";tegnArk();if(O)tegnOrdre()}
+  else if(d.kam){nb=false;handling("bilde",{kilde:d.kam})}
+  else if(d.vis!==undefined&&bOpen!==null){handling("stor",{id:O.bilder[bOpen].id})}
+  else if(d.tegn!==undefined&&bOpen!==null){handling("tegn",{id:O.bilder[bOpen].id,i:bOpen})}
+  else if(d.bd!==undefined&&bOpen!==null){if(slettKlar==="b"){O.bilder.splice(bOpen,1);bOpen=null;slettKlar="";lagre();tegnArk();tegnOrdre()}else{slettKlar="b";tegnArk()}}
+});
+O=D.apen?(D.ordrer.filter(function(o){return o.id===D.apen})[0]||null):null;
+tegn();
+if(Y0)window.scrollTo(0,Y0);
+</script></body></html>`;
+}
+
+async function ordreSide(innst) {
+  const wv = new WebView();
+  let åpen = null;
+  let bild = null;
+  let f = "aktive";
+  let q = "";
+  const bygg = y => {
+    const ordrer = lastOrdrer().ordrer.filter(o => !o.slettet);
+    const thumbs = {};
+    const o = åpen ? ordrer.find(x => x.id === åpen) : null;
+    if (o) o.bilder.forEach(b => (thumbs[b.id] = tumUrl(b.id)));
+    return byggOrdreHtml({ ordrer, status: ORDRESTATUS, thumbs, apen: o ? o.id : null, bild, f, q }, y);
+  };
+  const last = async y => wv.loadHTML(bygg(y));
+  const kø = [];
+  let opptatt = false;
+  const behandle = async t => {
+    const o = t.d || {};
+    if (o.f) f = o.f;
+    if (typeof o.q === "string") q = o.q;
+    if (o.o && o.o.id) ordreOppdater(o.o);
+    const id = o.o && o.o.id;
+    if (t.type === "lagre") return;
+    if (t.type === "ny") {
+      åpen = nyOrdreObj(innst).id;
+      bild = null;
+      await last(0);
+    } else if (t.type === "apne") {
+      åpen = o.x.id;
+      bild = null;
+      await last(0);
+    } else if (t.type === "tilbake") {
+      åpen = null;
+      bild = null;
+      await last(0);
+    } else if (t.type === "start") {
+      const ord = hentOrdre(id);
+      if (ord && !ord.prosjekt) startOrdre(ord);
+      await last(t.y);
+    } else if (t.type === "slett") {
+      slettOrdre(id);
+      åpen = null;
+      await last(0);
+    } else if (t.type === "bilde") {
+      const ord = hentOrdre(id);
+      const nyId = ord ? await skaffBildeFil(o.x.kilde) : null;
+      if (nyId) {
+        ord.bilder.push({ id: nyId, k: "", r: 0 });
+        lagreOrdre(ord);
+        bild = ord.bilder.length - 1;
+      }
+      await last(t.y);
+    } else if (t.type === "stor") {
+      const sti = bildeSti(o.x.id, false);
+      if (fm.fileExists(sti)) await QuickLook.present(sti, false);
+    } else if (t.type === "tegn") {
+      await tegneBilde("", "", o.x.id, id);
+      bild = o.x.i;
+      await last(t.y);
+    } else if (t.type === "ring") {
+      Safari.open("tel:" + String(o.x.v).replace(/[^\d+]/g, ""));
+    } else if (t.type === "epost") {
+      Safari.open("mailto:" + o.x.v);
+    } else if (t.type === "kart") {
+      Safari.open("http://maps.apple.com/?q=" + encodeURIComponent(o.x.v));
+    }
+  };
+  const tøm = async () => {
+    if (opptatt) return;
+    opptatt = true;
+    try {
+      while (kø.length) {
+        // flere «lagre» på rad slås sammen til den siste
+        while (kø.length > 1 && kø[0].type === "lagre" && kø[1].type === "lagre") kø.shift();
+        await behandle(kø.shift());
+      }
+    } catch (e) {
+      dbg("ordre-feil: " + (e && e.message ? e.message : e));
+    }
+    opptatt = false;
+  };
+  wv.shouldAllowRequest = req => {
+    const u = String(req.url);
+    if (u.indexOf("tidpaasted://") !== 0) return true;
+    const mt = /^tidpaasted:\/\/(\w+)/.exec(u);
+    if (!mt) return false;
+    const qq = k => {
+      const r = new RegExp("[?&]" + k + "=([^&]*)").exec(u);
+      return r ? r[1] : "";
+    };
+    let d = null;
+    try {
+      d = JSON.parse(decodeURIComponent(qq("d")));
+    } catch (e) {
+      return false;
+    }
+    kø.push({ type: mt[1], d, y: parseInt(qq("y"), 10) || 0 });
+    if (typeof Timer !== "undefined") Timer.schedule(30, false, tøm);
+    return false;
+  };
+  await last(0);
+  await wv.present(true);
+  await tøm();
+  // ordre med status «igangsatt» uten prosjekt får prosjekt
+}
+
+// ---- Synk av ordrer (egne filer: ordrer/<id>.json og ordrer/bilder/<id>.jpg) ----
+async function synkOrdrer(innst) {
+  const sd = lastSynk();
+  sd.ordreSha = sd.ordreSha || {};
+  sd.ordreSendt = sd.ordreSendt || {};
+  sd.ordreBilde = sd.ordreBilde || {};
+  const repo = innst.synk.repo;
+  const d = lastOrdrer();
+  let endret = false;
+  // 1) hent endringer fra repoet
+  const lst = await ghKall(innst, repo, "GET", "ordrer");
+  const fjern = lst.status === 200 && Array.isArray(lst.json) ? lst.json.filter(x => /^o[\w]+\.json$/.test(x.name)) : [];
+  for (const x of fjern) {
+    const id = x.name.replace(/\.json$/, "");
+    if (sd.ordreSha[id] === x.sha) continue;
+    const g = await ghHent(innst, repo, "ordrer/" + x.name);
+    if (!g) continue;
+    let r = null;
+    try {
+      r = JSON.parse(g.tekst);
+    } catch (e) {
+      continue;
+    }
+    sd.ordreSha[id] = x.sha;
+    sd.ordreSendt[id] = enkelHash(JSON.stringify(r));
+    const lokal = d.ordrer.find(o => o.id === id);
+    if (lokal && (lokal.endret || 0) >= (r.endret || 0)) continue;
+    if (r.slettet) {
+      if (lokal) (lokal.bilder || []).forEach(b => fjernBildefiler(b.id));
+      d.ordrer = d.ordrer.filter(o => o.id !== id).concat([{ id, slettet: true, endret: r.endret || Date.now(), kunde: {}, notater: [], bilder: [] }]);
+    } else {
+      normOrdre(r);
+      if (lokal) d.ordrer[d.ordrer.indexOf(lokal)] = r;
+      else d.ordrer.push(r);
+      for (const b of r.bilder) {
+        const lagret = sd.ordreBilde[b.id];
+        const rev = String(b.r || 0);
+        if (lagret === rev && fm.fileExists(bildeSti(b.id, false))) continue;
+        try {
+          const data = await ghHentBytes(innst, repo, `ordrer/bilder/${b.id}.jpg`);
+          fm.write(bildeSti(b.id, false), data);
+          const img = Image.fromData(data);
+          fm.write(bildeSti(b.id, true), Data.fromJPEG(skalerBilde(img, 360), 0.7));
+          tumCache[b.id] = undefined;
+          sd.ordreBilde[b.id] = rev;
+        } catch (e) {
+          dbg("ordrebilde feilet: " + (e && e.message ? e.message : e));
+        }
+      }
+    }
+    endret = true;
+  }
+  // sjefen kan ha satt ordren i gang: lag prosjektet her
+  d.ordrer.filter(o => !o.slettet && o.status === "igang" && !o.prosjekt).forEach(o => {
+    startOrdre(o);
+    endret = true;
+  });
+  if (endret) lagreOrdreFil();
+  // 2) send egne endringer
+  for (const o of d.ordrer) {
+    const tekst = JSON.stringify(o);
+    const h = enkelHash(tekst);
+    if (!o.slettet) {
+      for (const b of o.bilder) {
+        const rev = String(b.r || 0);
+        if (sd.ordreBilde[b.id] === rev) continue;
+        const sti = bildeSti(b.id, false);
+        if (!fm.fileExists(sti)) continue;
+        const rep = `ordrer/bilder/${b.id}.jpg`;
+        const put = sha => ghKall(innst, repo, "PUT", rep, Object.assign({ message: "ordrebilde " + b.id, content: fm.read(sti).toBase64String() }, sha ? { sha } : {}));
+        let r = await put();
+        if (r.status === 422 || r.status === 409) {
+          const g = await ghHent(innst, repo, rep);
+          r = await put(g ? g.sha : undefined);
+        }
+        if (r.status === 200 || r.status === 201) sd.ordreBilde[b.id] = rev;
+        else throw new Error(ghFeil(r));
+      }
+    }
+    if (sd.ordreSendt[o.id] === h) continue;
+    await ghSkriv(innst, repo, `ordrer/${o.id}.json`, tekst, "ordre " + o.id);
+    sd.ordreSendt[o.id] = h;
+    sd.ordreSha[o.id] = (sd.sha[repo + "/ordrer/" + o.id + ".json"]) || sd.ordreSha[o.id];
+  }
+}
+
 // ==== LÅSTE PERIODER START
 // Når en periode er sendt, lagres et øyeblikksbilde i Data/laast.json: timer og tider (registrering), notater,
 // svar og endringer for perioden, innstillinger som påvirker utregningen, og utsnitt av tidslinjen for perioden.
@@ -4062,7 +4553,7 @@ async function låstePerioderMeny(innst) {
 // ==== LÅSTE PERIODER SLUTT
 
 // ==== EKSTRA: AUTOMATISK SIKKERHETSKOPI, PÅMINNELSE, AVVIKSJEKK, SAMMENLIGNING START
-const BACKUPFILER = ["logg.json", "laast.json", "registrering.json", "notater.json", "perioder.json", "stedsnavn.json"];
+const BACKUPFILER = ["logg.json", "laast.json", "registrering.json", "notater.json", "perioder.json", "stedsnavn.json", "ordrer.json", "stedsindeks.json"];
 const BACKUPROT = () => fm.joinPath(NOTATDIR(), "Backup");
 
 // Kopierer dataene til Data/Backup/<dato> (maks én mappe per dag, de 5 siste beholdes).
@@ -4567,6 +5058,7 @@ async function synkNå(innst) {
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/bilder.json", JSON.stringify(bilder, null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/prosjektnotater.json", JSON.stringify(byggProsjektNotater(innst), null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/svar.json", JSON.stringify(d.svar, null, 1), msg);
+    await synkOrdrer(innst);
     await synkPrivat(innst);
     sd.sist = new Date().toISOString();
     sd.feil = null;
@@ -5473,6 +5965,7 @@ async function forsideVis(innst) {
     else if (type === "reg") await registreringMeny(sted, dag0());
     else if (type === "dag") await dagMeny(sted, nøk);
     else if (type === "sok") await søkSide(innst);
+    else if (type === "ordre") await ordreSide(innst);
     else if (type === "rapporter") {
       if ((await rapportMeny(innst, sted)) === "tidslinje") await tidslinjeØkt(innst);
     } else if (type === "tidslinje") await tidslinjeØkt(innst);
