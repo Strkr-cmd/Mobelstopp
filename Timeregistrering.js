@@ -1636,10 +1636,10 @@ function fjernBilde(sted, nøk, i) {
   const n = hentNotat(sted, nøk);
   const b = n.bilder.splice(i, 1)[0];
   if (b) {
-    [false, true].forEach(t => {
-      try {
-        fm.remove(bildeSti(b.id, t));
-      } catch (e) {}
+    fjernBildefiler(b.id);
+    n.bilder.forEach(x => {
+      if (x.fo === b.id) delete x.fo;
+      if (x.pf === b.id) delete x.pf;
     });
   }
   settNotat(sted, nøk, n);
@@ -2726,10 +2726,10 @@ async function prosjektRapportDialog(sted, innst, per) {
       dg.bilder =
         bv === 0
           ? n.bilder
-              .filter(b => (b.p === pr.navn || (b.f && !b.p)) && (!valgtUnder || !b.u || valgtUnder.includes(b.u)))
+              .filter(b => !b.pf && (b.p === pr.navn || (b.f && !b.p)) && (!valgtUnder || !b.u || valgtUnder.includes(b.u)))
               .map(b => {
                 try {
-                  return { b: fm.read(bildeSti(b.id, false)).toBase64String(), k: [b.u, b.k].filter(Boolean).join(": ") };
+                  return { b: fm.read(bildeUtSti(b, n.bilder)).toBase64String(), k: [b.u, b.k].filter(Boolean).join(": ") };
                 } catch (e) {
                   return null;
                 }
@@ -3001,7 +3001,7 @@ ${DAGSIDE_CSS}
 var D = ${data};
 var Y0 = ${Math.max(0, Math.round(y || 0))};
 var T = D.tider, L = D.linjer, B = D.bilder, N = D.pnotater, DN = D.dagnotat, FN = D.felles;
-var ed = -1, nyP = false, nyU = false, bOpen = D.åpne || null, nb = null, slettKlar = "";
+var pr = "", ed = -1, nyP = false, nyU = false, bOpen = (D.åpne === undefined || D.åpne === null || D.åpne < 0) ? null : D.åpne, nb = null, slettKlar = "";
 function esc(t){return String(t==null?"":t).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function tilMin(s){var m=/^(\d{1,2}):(\d{2})$/.exec(String(s||""));if(!m)return null;var t=+m[1]*60+ +m[2];return t<1440?t:null}
 function tt(m){m=Math.round(m);var neg=m<0;m=Math.abs(m);var h=Math.floor(m/60),r=m%60;var s=h&&r?h+" t "+r+" min":h?h+" t":r+" min";return (neg?"-":"")+s}
@@ -3034,7 +3034,8 @@ function chips(liste,valgt,att,nyAtt){
   var h="";liste.forEach(function(n){h+='<span class="ch'+(n===valgt?' på':'')+'" '+att+'="'+esc(n)+'">'+esc(n)+'</span>'});
   if(nyAtt)h+='<span class="ch ny" '+nyAtt+'>+ Ny</span>';return h;
 }
-function bLab(b){return b.p?b.p+(b.u?" › "+b.u:""):(b.f?"Felles":"Privat")}
+function bLab(b){return (b.p?b.p+(b.u?" › "+b.u:""):(b.f?"Felles":"Privat"))+(b.pf?" · Før":b.fo?" · Etter":"")}
+function parAv(b){var id=b.fo||b.pf;if(!id)return null;for(var i=0;i<B.length;i++)if(B[i].id===id)return B[i];return null}
 function visChips(cur,att,fAtt,pAtt,fOn,pOn){return '<span class="ch'+(fOn?' på':'')+'" '+fAtt+'="1">Felles</span><span class="ch'+(pOn?' på':'')+'" '+pAtt+'="1">Privat</span>'}
 function oppdaterSum(){
   var el=document.getElementById("sum");if(!el)return;
@@ -3108,16 +3109,27 @@ function tegnArk(){
   } else if(bOpen!==null&&B[bOpen]){
     var b=B[bOpen];
     h='<div class="ark"><h2><span>Bilde</span><span style="color:var(--acc)" data-lukk="1">Ferdig</span></h2><div class="stor" style="background-image:url('+(D.thumbs[b.id]?"'"+D.thumbs[b.id]+"'":"none")+')"></div>';
-    h+='<div class="knapp2" data-vis="1" style="margin:0 0 10px">Vis i full størrelse</div><label class="lite">Kommentar (f.eks. forklar teknikken)</label><textarea id="bk" placeholder="Skriv kommentar til bildet …">'+esc(b.k||"")+'</textarea>';
+    h+='<div class="knapp2" data-vis="1" style="margin:0 0 6px">Vis i full størrelse</div><div class="knapp2" data-tegn="1" style="margin:0 0 10px">Tegn på bildet (pil, ring, penn)'+(b.t?' ✓':'')+'</div><label class="lite">Kommentar (f.eks. forklar teknikken)</label><textarea id="bk" placeholder="Skriv kommentar til bildet …">'+esc(b.k||"")+'</textarea>';
     h+='<label class="lite">Hvem skal se bildet?</label>'+visChips(null,"","data-bf","data-bpv",!b.p&&b.f,!b.p&&!b.f)+chips(pNavn(),b.p,"data-bp");
     if(b.p)h+='<label class="lite">Underkategori</label>'+chips(underFor(b.p),b.u,"data-bu")+'<span class="ch'+(!b.u?' på':'')+'" data-bu="">Ingen</span>';
+    var par=parAv(b);
+    h+='<label class="lite">Før/etter</label>';
+    if(par){h+='<div class="lr"><span>'+(b.fo?"Dette er etter-bildet.":"Dette er før-bildet.")+'<small>Hører sammen med '+esc(bLab(par))+'</small></span><span data-ufjern="1" style="color:#ff453a">Fjern par</span></div>'}
+    else{
+      var andre=[];B.forEach(function(x,j){if(j!==bOpen&&!x.fo&&!x.pf)andre.push(j)});
+      if(!andre.length)h+='<div class="lite">Legg til et bilde til for å lage et før/etter-par.</div>';
+      else{
+        h+='<span class="ch'+(pr==="f"?' på':'')+'" data-pr="f">Dette er før-bildet</span><span class="ch'+(pr==="e"?' på':'')+'" data-pr="e">Dette er etter-bildet</span>';
+        if(pr){h+='<div class="lite">Trykk på bildet det hører sammen med</div><div class="gr">';andre.forEach(function(j){h+='<div class="th" data-pa="'+j+'" style="background-image:url('+(D.thumbs[B[j].id]?"\'"+D.thumbs[B[j].id]+"\'":"none")+')"><span>'+esc(bLab(B[j]))+'</span></div>'});h+='</div>'}
+      }
+    }
     h+='<div class="knapp2 r" data-bd="1">'+(slettKlar==="b"?"Trykk igjen for å slette bildet":"Slett bilde")+'</div></div>';
   }
   a.innerHTML=h;
 }
 function tid(v){return v&&tilMin(v)!==null?v:null}
 document.addEventListener("click",function(e){
-  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam],[data-bf],[data-bpv],[data-nbf],[data-nbpv]");
+  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam],[data-bf],[data-bpv],[data-nbf],[data-nbpv],[data-tegn],[data-pr],[data-pa],[data-ufjern]");
   if(!t)return;
   var d=t.dataset, l=ed>=0?(L[ed]||null):null;
   if(d.l!==undefined){T.lunsj=+d.l}
@@ -3139,12 +3151,16 @@ document.addEventListener("click",function(e){
   else if(d.nd!==undefined){if(slettKlar==="n"+d.nd){N.splice(+d.nd,1);slettKlar=""}else{slettKlar="n"+d.nd;render();return}}
   else if(d.sd!==undefined){handling("slettdag");return}
   else if(d.lukk!==undefined){nb=null;bOpen=null;slettKlar=""}
-  else if(d.bp!==undefined&&bOpen!==null){B[bOpen].p=d.bp;B[bOpen].f=false;if(underFor(d.bp).indexOf(B[bOpen].u)<0)B[bOpen].u=""}
+  else if(d.bp!==undefined&&bOpen!==null){pr="";B[bOpen].p=d.bp;B[bOpen].f=false;if(underFor(d.bp).indexOf(B[bOpen].u)<0)B[bOpen].u=""}
   else if(d.bf!==undefined&&bOpen!==null){B[bOpen].p="";B[bOpen].u="";B[bOpen].f=true}
   else if(d.bpv!==undefined&&bOpen!==null){B[bOpen].p="";B[bOpen].u="";B[bOpen].f=false}
   else if(d.bu!==undefined&&bOpen!==null){B[bOpen].u=d.bu}
   else if(d.vis!==undefined&&bOpen!==null){handling("stor",{id:B[bOpen].id});return}
-  else if(d.bd!==undefined&&bOpen!==null){if(slettKlar==="b"){B.splice(bOpen,1);bOpen=null;slettKlar=""}else{slettKlar="b";render();return}}
+  else if(d.tegn!==undefined&&bOpen!==null){handling("tegn",{id:B[bOpen].id});return}
+  else if(d.pr!==undefined){pr=(pr===d.pr)?"":d.pr}
+  else if(d.pa!==undefined&&bOpen!==null&&pr){var me=B[bOpen],o=B[+d.pa];if(pr==="f"){me.pf=o.id;o.fo=me.id}else{me.fo=o.id;o.pf=me.id}pr=""}
+  else if(d.ufjern!==undefined&&bOpen!==null){var pp=parAv(B[bOpen]);if(pp){delete pp.fo;delete pp.pf}delete B[bOpen].fo;delete B[bOpen].pf}
+  else if(d.bd!==undefined&&bOpen!==null){if(slettKlar==="b"){var pd=parAv(B[bOpen]);if(pd){delete pd.fo;delete pd.pf}B.splice(bOpen,1);bOpen=null;slettKlar=""}else{slettKlar="b";render();return}}
   else if(d.nbp!==undefined&&nb){nb.p=d.nbp;nb.u="";nb.mode=""}
   else if(d.nbf!==undefined&&nb){nb.mode="f"}
   else if(d.nbpv!==undefined&&nb){nb.mode="p"}
@@ -3200,7 +3216,7 @@ async function dagsside(sted, nøk, initFn, etter) {
       tider: { start: reg.start || null, slutt: reg.slutt || null, lunsj: reg.lunsj },
       linjer: reg.linjer.map(l => Object.assign({}, l)),
       prosjekter: prosj.map(x => ({ navn: x.navn, under: Array.isArray(x.under) ? x.under.slice() : [] })).sort((a, b) => (a.navn < b.navn ? -1 : 1)),
-      bilder: n.bilder.map(b => ({ id: b.id, p: b.p || "", u: b.u || "", k: b.k || "", f: !!b.f && !b.p })),
+      bilder: n.bilder.map(b => ({ id: b.id, p: b.p || "", u: b.u || "", k: b.k || "", f: !!b.f && !b.p, fo: b.fo || "", pf: b.pf || "" })),
       pnotater: n.pnotater.map(t => ({ id: t.id, p: t.p, t: t.t })),
       dagnotat: n.tekst || "",
       felles: n.felles || "",
@@ -3236,15 +3252,20 @@ async function dagsside(sted, nøk, initFn, etter) {
           const p = String(b.p || "").trim();
           const o = { id: b.id, p, u: p ? String(b.u || "").trim() : "", k: String(b.k || "").trim() };
           if (!p && b.f) o.f = true;
+          if (b.fo) o.fo = b.fo;
+          if (b.pf) o.pf = b.pf;
+          const g = gml.bilder.find(x => x.id === b.id);
+          if (g && g.t) o.t = g.t;
+          o.r = (g && g.r) || 0;
+          if (g && (g.fo || "") !== (o.fo || "") || g && (g.pf || "") !== (o.pf || "")) o.r++;
           return o;
         });
+      bilder.forEach(b => {
+        if (b.fo && !bilder.some(x => x.id === b.fo && x.pf === b.id)) delete b.fo;
+        if (b.pf && !bilder.some(x => x.id === b.pf && x.fo === b.id)) delete b.pf;
+      });
       gml.bilder.forEach(b => {
-        if (!bilder.some(x => x.id === b.id))
-          [false, true].forEach(tum => {
-            try {
-              fm.remove(bildeSti(b.id, tum));
-            } catch (e) {}
-          });
+        if (!bilder.some(x => x.id === b.id)) fjernBildefiler(b.id);
       });
       const pnotater = (s.pnotater || []).filter(x => x && String(x.t || "").trim()).map(x => ({ id: x.id, p: x.p, t: String(x.t).trim() }));
       // Prosjekter og underkategorier som er brukt huskes (uten å endre «samme som sist»)
@@ -3282,6 +3303,9 @@ async function dagsside(sted, nøk, initFn, etter) {
     if (t.type === "stor") {
       const b = hentNotat(sted, nøk).bilder.find(x => x.id === o.x.id);
       if (b) await QuickLook.present(bildeSti(b.id, false), false);
+    } else if (t.type === "tegn") {
+      await tegneBilde(sted, nøk, o.x.id);
+      await wv.loadHTML(bygg(t.y, hentNotat(sted, nøk).bilder.findIndex(b => b.id === o.x.id)));
     } else if (t.type === "bilde") {
       const pu = { p: o.x.p, u: o.x.u || "", f: !!o.x.f };
       const id = await leggTilBildeMed(sted, nøk, o.x.kilde, pu);
@@ -3332,6 +3356,199 @@ async function dagsside(sted, nøk, initFn, etter) {
   await wv.present(true);
   // siste ventende lagring
   await tøm();
+}
+
+// ===== Tegning på bilder og før/etter-par =====
+const bildeOrig = id => fm.joinPath(NOTATDIR(), id + "_o.jpg");
+function fjernBildefiler(id) {
+  ["", "_t", "_o", "_c"].forEach(s => {
+    try {
+      fm.remove(fm.joinPath(NOTATDIR(), id + s + ".jpg"));
+    } catch (e) {}
+  });
+}
+
+// Tegner streker (normaliserte koordinater) på et bilde. Streker: {t:"p"|"a"|"o", c, w, p:[x,y,...]}
+function tegnPåBilde(img, streker) {
+  const W = img.size.width;
+  const H = img.size.height;
+  const dc = new DrawContext();
+  dc.size = new Size(W, H);
+  dc.respectScreenScale = false;
+  dc.opaque = true;
+  dc.drawImageInRect(img, new Rect(0, 0, W, H));
+  streker.forEach(s => {
+    const P = s.p || [];
+    if (P.length < 2) return;
+    const pt = i => new Point(P[i] * W, P[i + 1] * H);
+    const path = new Path();
+    if (s.t === "p") {
+      path.move(pt(0));
+      if (P.length === 2) path.addLine(new Point(P[0] * W + 0.5, P[1] * H));
+      for (let i = 2; i < P.length; i += 2) path.addLine(pt(i));
+    } else if (s.t === "a" && P.length >= 4) {
+      const x1 = P[0] * W, y1 = P[1] * H, x2 = P[2] * W, y2 = P[3] * H;
+      const a = Math.atan2(y2 - y1, x2 - x1);
+      const L = Math.max(s.w * W * 5, 0.03 * W);
+      path.move(new Point(x1, y1));
+      path.addLine(new Point(x2, y2));
+      [-0.5, 0.5].forEach(d => {
+        path.move(new Point(x2, y2));
+        path.addLine(new Point(x2 - L * Math.cos(a + d), y2 - L * Math.sin(a + d)));
+      });
+    } else if (s.t === "o" && P.length >= 4) {
+      const x = Math.min(P[0], P[2]) * W, y = Math.min(P[1], P[3]) * H;
+      path.addEllipse(new Rect(x, y, Math.abs(P[2] - P[0]) * W, Math.abs(P[3] - P[1]) * H));
+    } else return;
+    dc.setStrokeColor(new Color(s.c || "#ff3b30"));
+    dc.setLineWidth(Math.max(2, (s.w || 0.008) * W));
+    dc.addPath(path);
+    dc.strokePath();
+  });
+  return dc.getImage();
+}
+
+// Før/etter-bilde side om side. b er etter-bildet (b.fo = id til før-bildet). Gir sti til filen som brukes i rapporter og deling.
+function bildeUtSti(b, liste) {
+  const f = b.fo ? (liste || []).find(x => x.id === b.fo) : null;
+  if (!f) return bildeSti(b.id, false);
+  try {
+    const A = Image.fromData(fm.read(bildeSti(f.id, false)));
+    const E = Image.fromData(fm.read(bildeSti(b.id, false)));
+    const celle = 600, bar = 56, gap = 12;
+    const W = celle * 2 + gap;
+    const H = celle + bar;
+    const dc = new DrawContext();
+    dc.size = new Size(W, H);
+    dc.respectScreenScale = false;
+    dc.opaque = true;
+    dc.setFillColor(Color.white());
+    dc.fillRect(new Rect(0, 0, W, H));
+    const sett = (img, x, tekst) => {
+      const f2 = Math.min(celle / img.size.width, celle / img.size.height);
+      const w = img.size.width * f2;
+      const h = img.size.height * f2;
+      dc.drawImageInRect(img, new Rect(x + (celle - w) / 2, bar + (celle - h) / 2, w, h));
+      dc.setFont(Font.boldSystemFont(34));
+      dc.setTextColor(Color.black());
+      dc.drawTextInRect(tekst, new Rect(x + 8, 8, celle - 16, bar - 10));
+    };
+    sett(A, 0, "Før");
+    sett(E, celle + gap, "Etter");
+    const sti = bildeSti(b.id + "_c", false);
+    fm.write(sti, Data.fromJPEG(dc.getImage(), 0.8));
+    return sti;
+  } catch (e) {
+    dbg("kompositt feilet: " + (e && e.message ? e.message : e));
+    return bildeSti(b.id, false);
+  }
+}
+// Bilder som skal med i rapporter og deling: ikke før-bilder (de ligger i etter-bildet)
+const bildeFilterUtenFør = b => !b.pf;
+
+const TEGNE_CSS = `
+body.tg{background:#000;color:#fff;margin:0;-webkit-user-select:none;user-select:none}
+.tg .bar{position:sticky;top:0;z-index:5;background:#1c1c1ee6;backdrop-filter:blur(10px);padding:8px 8px calc(8px) 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tg .kn{padding:7px 12px;border-radius:12px;background:#3a3a3c;font-size:15px}
+.tg .kn.på{background:#0a84ff}
+.tg .f{width:30px;height:30px;border-radius:50%;border:3px solid #3a3a3c}
+.tg .f.på{border-color:#fff}
+.tg .hint{width:100%;font-size:12px;color:#aaa}
+.tg canvas{width:100%;height:auto;display:block;touch-action:none}
+`;
+function byggTegneHtml(D) {
+  const data = JSON.stringify(D).replace(/</g, "\\u003c");
+  return String.raw`<!doctype html><html lang="nb"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>
+${TEGNE_CSS}
+</style></head><body class="tg"><div class="bar" id="bar"></div><canvas id="cv"></canvas>
+<script>
+var D = ${data};
+var S = D.strokes || [], verk = "p", farge = "#ff3b30", tykk = 0.008, akt = null, W = 0, H = 0, im = new Image(), tim = null, cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+var FARGER = ["#ff3b30","#ffd60a","#ffffff","#000000","#30d158"];
+var TYKK = [[0.004,"Tynn"],[0.008,"Middels"],[0.014,"Tykk"]];
+function nav(u){(window.__nav||function(x){location.href=x})(u)}
+function lagre(){clearTimeout(tim);tim=setTimeout(function(){nav("tidpaasted://tegn?d="+encodeURIComponent(JSON.stringify({s:S}))+"&t="+Date.now())},150)}
+function strek(s){
+  var P=s.p;if(!P||P.length<2)return;
+  ctx.strokeStyle=s.c;ctx.lineWidth=Math.max(2,s.w*W);ctx.lineCap="round";ctx.lineJoin="round";ctx.beginPath();
+  if(s.t==="p"){ctx.moveTo(P[0]*W,P[1]*H);if(P.length===2)ctx.lineTo(P[0]*W+0.5,P[1]*H);for(var i=2;i<P.length;i+=2)ctx.lineTo(P[i]*W,P[i+1]*H)}
+  else if(s.t==="a"&&P.length>=4){var x1=P[0]*W,y1=P[1]*H,x2=P[2]*W,y2=P[3]*H,a=Math.atan2(y2-y1,x2-x1),L=Math.max(s.w*W*5,0.03*W);
+    ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);[-0.5,0.5].forEach(function(d){ctx.moveTo(x2,y2);ctx.lineTo(x2-L*Math.cos(a+d),y2-L*Math.sin(a+d))})}
+  else if(s.t==="o"&&P.length>=4){var x=Math.min(P[0],P[2])*W,y=Math.min(P[1],P[3])*H,w=Math.abs(P[2]-P[0])*W,h=Math.abs(P[3]-P[1])*H;ctx.ellipse(x+w/2,y+h/2,Math.max(1,w/2),Math.max(1,h/2),0,0,Math.PI*2)}
+  ctx.stroke();
+}
+function tegn(){ctx.drawImage(im,0,0,W,H);S.forEach(strek);if(akt)strek(akt)}
+function bar(){
+  var h="";
+  [["p","Penn"],["a","Pil"],["o","Ring"]].forEach(function(v){h+='<span class="kn'+(verk===v[0]?' på':'')+'" data-v="'+v[0]+'">'+v[1]+'</span>'});
+  FARGER.forEach(function(c){h+='<span class="f'+(farge===c?' på':'')+'" data-f="'+c+'" style="background:'+c+'"></span>'});
+  TYKK.forEach(function(t){h+='<span class="kn'+(tykk===t[0]?' på':'')+'" data-t="'+t[0]+'">'+t[1]+'</span>'});
+  h+='<span class="kn" data-angre="1">Angre</span><span class="kn" data-tom="1">Tøm</span><div class="hint">Tegningen lagres automatisk. Lukk siden når du er ferdig.</div>';
+  document.getElementById("bar").innerHTML=h;
+}
+function pt(e){var r=cv.getBoundingClientRect();return [Math.round((e.clientX-r.left)/r.width*1000)/1000,Math.round((e.clientY-r.top)/r.height*1000)/1000]}
+cv.addEventListener("pointerdown",function(e){e.preventDefault();cv.setPointerCapture(e.pointerId);var p=pt(e);akt={t:verk,c:farge,w:tykk,p:verk==="p"?[p[0],p[1]]:[p[0],p[1],p[0],p[1]]};tegn()});
+cv.addEventListener("pointermove",function(e){
+  if(!akt)return;e.preventDefault();var p=pt(e);
+  if(akt.t==="p"){var n=akt.p.length,dx=(p[0]-akt.p[n-2])*W,dy=(p[1]-akt.p[n-1])*H;if(dx*dx+dy*dy>25)akt.p.push(p[0],p[1])}
+  else{akt.p[2]=p[0];akt.p[3]=p[1]}
+  tegn();
+});
+function slipp(e){if(!akt)return;var s=akt;akt=null;if(s.t==="p"||Math.abs(s.p[2]-s.p[0])+Math.abs(s.p[3]-s.p[1])>0.01)S.push(s);tegn();lagre()}
+cv.addEventListener("pointerup",slipp);cv.addEventListener("pointercancel",slipp);
+document.addEventListener("click",function(e){
+  var t=e.target.closest("[data-v],[data-f],[data-t],[data-angre],[data-tom]");if(!t)return;var d=t.dataset;
+  if(d.v)verk=d.v;else if(d.f)farge=d.f;else if(d.t)tykk=+d.t;
+  else if(d.angre!==undefined){S.pop();tegn();lagre()}
+  else if(d.tom!==undefined){S=[];tegn();lagre()}
+  bar();
+});
+im.onload=function(){W=im.naturalWidth;H=im.naturalHeight;cv.width=W;cv.height=H;tegn()};
+im.src=D.img;bar();
+</script></body></html>`;
+}
+
+// Åpner tegneside for ett bilde. Tegningen bakes inn i bildet; originalen beholdes og tegningen kan endres senere.
+async function tegneBilde(sted, nøk, id) {
+  const n = hentNotat(sted, nøk);
+  const e = n.bilder.find(b => b.id === id);
+  if (!e) return false;
+  const orig = bildeOrig(id);
+  if (!fm.fileExists(orig)) fm.write(orig, fm.read(bildeSti(id, false)));
+  const img = "data:image/jpeg;base64," + fm.read(orig).toBase64String();
+  let sist = null;
+  const wv = new WebView();
+  wv.shouldAllowRequest = req => {
+    const u = String(req.url);
+    if (u.indexOf("tidpaasted://tegn") !== 0) return true;
+    const m = /[?&]d=([^&]*)/.exec(u);
+    try {
+      const d = JSON.parse(decodeURIComponent(m ? m[1] : ""));
+      if (Array.isArray(d.s)) sist = d.s;
+    } catch (x) {
+      dbg("tegn: ugyldig melding");
+    }
+    return false;
+  };
+  await wv.loadHTML(byggTegneHtml({ img, strokes: Array.isArray(e.t) ? e.t : [] }));
+  await wv.present(true);
+  if (sist === null) return false;
+  const bilde = Image.fromData(fm.read(orig));
+  const ut = sist.length ? tegnPåBilde(bilde, sist) : bilde;
+  fm.write(bildeSti(id, false), Data.fromJPEG(ut, 0.85));
+  fm.write(bildeSti(id, true), Data.fromJPEG(skalerBilde(ut, 360), 0.7));
+  tumCache[id] = undefined;
+  const n2 = hentNotat(sted, nøk);
+  const e2 = n2.bilder.find(b => b.id === id);
+  if (!e2) return false;
+  if (sist.length) e2.t = sist;
+  else delete e2.t;
+  e2.r = (e2.r || 0) + 1;
+  // partneren i et før/etter-par må også sendes på nytt
+  const partner = n2.bilder.find(b => b.id === (e2.fo || e2.pf));
+  if (partner) partner.r = (partner.r || 0) + 1;
+  settNotat(sted, nøk, n2);
+  return true;
 }
 
 // ===== Søk: notater, bilder, kunder/prosjekter og steder =====
@@ -4185,8 +4402,9 @@ function byggBilder(innst) {
   const n = lastNotater();
   Object.keys(n).forEach(k => {
     (n[k].bilder || []).forEach(b => {
-      if (b && b.id && b.p) ut.push({ id: b.id, dag: nøkDato(k), p: b.p, u: b.u || "", k: b.k || "", av: navnAnsatt });
-      else if (b && b.id && b.f) dagsProsjekter(k).forEach(p => ut.push({ id: b.id, dag: nøkDato(k), p, u: "", k: b.k || "", av: navnAnsatt }));
+      if (b && b.pf) return;
+      if (b && b.id && b.p) ut.push({ id: b.id, dag: nøkDato(k), p: b.p, u: b.u || "", k: b.k || "", av: navnAnsatt, r: b.r || 0 });
+      else if (b && b.id && b.f) dagsProsjekter(k).forEach(p => ut.push({ id: b.id, dag: nøkDato(k), p, u: "", k: b.k || "", av: navnAnsatt, r: b.r || 0 }));
     });
   });
   return ut;
@@ -4205,16 +4423,33 @@ function byggProsjektNotater(innst) {
   });
   return ut;
 }
+function finnBildeEntry(id) {
+  const n = lastNotater();
+  for (const k of Object.keys(n)) {
+    const e = (n[k].bilder || []).find(b => b.id === id);
+    if (e) return { b: e, liste: n[k].bilder };
+  }
+  return null;
+}
 async function lastOppBilder(innst, bilder) {
   const sd = lastSynk();
   sd.bilderOppe = sd.bilderOppe || {};
   for (const b of bilder) {
-    if (sd.bilderOppe[b.id]) continue;
-    const sti = bildeSti(b.id, false);
+    const rev = String(b.r || 0);
+    const lagret = sd.bilderOppe[b.id];
+    if (lagret === rev || (lagret === true && rev === "0")) continue;
+    const e = finnBildeEntry(b.id);
+    const sti = e ? bildeUtSti(e.b, e.liste) : bildeSti(b.id, false);
     if (!fm.fileExists(sti)) continue;
-    const bytes = fm.read(sti);
-    const r = await ghKall(innst, innst.synk.repo, "PUT", `ansatt/bilder/${b.id}.jpg`, { message: "bilde " + b.id, content: bytes.toBase64String() });
-    if (r.status === 200 || r.status === 201 || r.status === 422) sd.bilderOppe[b.id] = true;
+    const innhold = fm.read(sti).toBase64String();
+    const rep = `ansatt/bilder/${b.id}.jpg`;
+    const put = sha => ghKall(innst, innst.synk.repo, "PUT", rep, Object.assign({ message: "bilde " + b.id, content: innhold }, sha ? { sha } : {}));
+    let r = await put();
+    if (r.status === 422 || r.status === 409) {
+      const g = await ghHent(innst, innst.synk.repo, rep);
+      r = await put(g ? g.sha : undefined);
+    }
+    if (r.status === 200 || r.status === 201) sd.bilderOppe[b.id] = rev;
     else throw new Error(ghFeil(r));
   }
 }
@@ -5473,10 +5708,10 @@ async function tidslinjeØkt(innst0, lås = null) {
           linjer: linjer.map(linjeTekst),
           tekst: [ag ? "" : d.notat, ag ? "" : n.tekst, n.felles, ...n.pnotater.filter(t => !filter || filter.includes(t.p)).map(t => `${t.p}: ${t.t}`)].filter(Boolean).join("\n"),
           bilder: n.bilder
-            .filter(b => (ag ? bildeDelt(b) : true) && (!filter || filter.includes(b.p) || (b.f && !b.p)))
+            .filter(b => !b.pf && (ag ? bildeDelt(b) : true) && (!filter || filter.includes(b.p) || (b.f && !b.p)))
             .map(b => {
               try {
-                return { b: fm.read(bildeSti(b.id, false)).toBase64String(), k: [b.p ? b.p + (b.u ? " › " + b.u : "") : "", b.k].filter(Boolean).join(": ") };
+                return { b: fm.read(bildeUtSti(b, n.bilder)).toBase64String(), k: [b.p ? b.p + (b.u ? " › " + b.u : "") : "", b.k].filter(Boolean).join(": ") };
               } catch (e) {
                 return null;
               }
