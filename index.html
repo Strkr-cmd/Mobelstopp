@@ -181,9 +181,32 @@ function teg() {
   bind();
   if (S.valgt && S.rapport) bindRapport();
 }
+function sokTreff(q) {
+  const tk = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tk.length) return "";
+  const rader = {};
+  const har = t => { const l = String(t || "").toLowerCase(); return tk.every(k => l.indexOf(k) >= 0); };
+  const ny = (dag, p, t) => { const k = dag + "|" + p; (rader[k] = rader[k] || { dag, p, t: [], min: 0 }).t.push(t); return rader[k]; };
+  Object.keys(S.linjer).forEach(dag => S.linjer[dag].forEach(l => {
+    if (har([dag, l.p, l.u, l.b, l.av].join(" "))) { const r = ny(dag, l.p, ""); r.t.pop(); r.min += l.min || 0; if (l.b || l.u) r.t.push((l.u ? l.u + ": " : "") + (l.b || "")); }
+  }));
+  S.notaterA.forEach(n => { if (har([n.dag, n.p, n.tekst].join(" "))) ny(n.dag, n.p, n.tekst); });
+  S.notater.forEach(n => { if (har([n.dag, n.p, n.tekst].join(" "))) ny(n.dag, n.p, "Sjef: " + n.tekst); });
+  S.bilderA.forEach(b => { if (har([b.dag, b.p, b.u, b.k].join(" "))) ny(b.dag, b.p, b.k ? "Bilde: " + b.k : "Bilde"); });
+  const liste = Object.values(rader).sort((a, b) => (a.dag < b.dag ? 1 : -1));
+  if (!liste.length) return '<div class="tom">Ingen treff</div>';
+  const dager = new Set(liste.map(r => r.dag));
+  let h = '<div class="kort"><span class="stor">' + dager.size + (dager.size === 1 ? " dag" : " dager") + '</span><div class="mu">' + esc([...dager].sort().map(d => d.slice(8, 10) + "." + d.slice(5, 7) + "." + d.slice(0, 4)).join(", ")) + "</div></div>";
+  liste.slice(0, 100).forEach(r => {
+    h += '<div class="kort trykk" data-p="' + esc(r.p) + '"><div class="rad"><span class="stor">' + esc(r.dag.slice(8, 10) + "." + r.dag.slice(5, 7) + "." + r.dag.slice(0, 4)) + " · " + esc(r.p) + '</span></div>' + r.t.filter(Boolean).slice(0, 4).map(t => '<div class="mu">' + esc(t) + "</div>").join("") + "</div>";
+  });
+  return h;
+}
 function oversikt() {
   const navn = prosjektNavn();
-  let h = '<div class="rad"><span class="mu">Timer er hentet fra registreringene til de ansatte.</span><button id="nyttP">+ Nytt prosjekt</button></div>';
+  let h = '<input type="search" id="sok" placeholder="Søk i prosjekter, notater og bildekommentarer …" value="' + esc(S.sok || "") + '" style="width:100%;margin:0 0 10px"><div id="sokres">' + sokTreff(S.sok || "") + '</div>';
+  if (S.sok) return h;
+  h += '<div class="rad"><span class="mu">Timer er hentet fra registreringene til de ansatte.</span><button id="nyttP">+ Nytt prosjekt</button></div>';
   if (!navn.length) h += '<div class="tom">Ingen prosjekter ennå.</div>';
   navn.forEach(n => {
     const d = prosjektData(n);
@@ -237,6 +260,9 @@ function bind() {
   const $$ = (s, f) => document.querySelectorAll(s).forEach(f);
   $$("[data-p]", e => (e.onclick = () => { S.valgt = e.dataset.p; teg(); scrollTo(0, 0); }));
   const np = $("#nyttP"); if (np) np.onclick = nyttProsjekt;
+  const sk = $("#sok");
+  if (sk) sk.oninput = () => { S.sok = sk.value; const tomt = !S.sok.trim(); if (tomt || !S._sokAktiv) { S._sokAktiv = !tomt; const pos = sk.selectionStart; teg(); const n = $("#sok"); n.focus(); n.setSelectionRange(pos, pos); } else { $("#sokres").innerHTML = sokTreff(S.sok); $$("#sokres [data-p]", e => (e.onclick = () => { S.valgt = e.dataset.p; S.sok = ""; S._sokAktiv = false; teg(); scrollTo(0, 0); })); } };
+  if (S.sok && sk) $$("#sokres [data-p]", e => (e.onclick = () => { S.valgt = e.dataset.p; S.sok = ""; S._sokAktiv = false; teg(); scrollTo(0, 0); }));
   const nu = $("#nyU"); if (nu) nu.onclick = nyUnder;
   const nd = $("#nyDag"); if (nd) nd.onclick = () => dialog("Legg til dag", '<label>Dato</label><input type="date" id="d_dato">', v => { const d = $("#d_dato").value; if (!d) return false; nyLinje(d); return true; });
   $$("[data-endre]", e => (e.onclick = () => endreLinje(e.dataset.endre, e.dataset.dag)));

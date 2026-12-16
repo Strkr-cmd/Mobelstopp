@@ -1554,15 +1554,16 @@ function lagreNotater() {
 const notatNøkkel = (sted, nøk) => `${sted}|${nøk}`;
 function hentNotat(sted, nøk) {
   const n = lastNotater()[notatNøkkel(sted, nøk)];
-  return { tekst: (n && n.tekst) || "", bilder: (n && n.bilder) || [], pnotater: (n && n.pnotater) || [] };
+  return { tekst: (n && n.tekst) || "", felles: (n && n.felles) || "", bilder: (n && n.bilder) || [], pnotater: (n && n.pnotater) || [] };
 }
 function settNotat(sted, nøk, n) {
   const k = notatNøkkel(sted, nøk);
-  if (!n.tekst && !n.bilder.length && !(n.pnotater && n.pnotater.length)) delete lastNotater()[k];
+  if (!n.tekst && !n.felles && !n.bilder.length && !(n.pnotater && n.pnotater.length)) delete lastNotater()[k];
   else lastNotater()[k] = n;
   lagreNotater();
 }
-const notatTekstAlle = n => [n.tekst, ...(n.pnotater || []).map(t => `${t.p}: ${t.t}`)].filter(Boolean).join("\n");
+const bildeDelt = b => !!(b && (b.p || b.f));
+const notatTekstAlle = n => [n.tekst, n.felles, ...(n.pnotater || []).map(t => `${t.p}: ${t.t}`)].filter(Boolean).join("\n");
 const bildeSti = (id, tum) => fm.joinPath(NOTATDIR(), id + (tum ? "_t" : "") + ".jpg");
 
 // Skalerer ned og tegner på nytt (normaliserer også rotasjon)
@@ -1581,7 +1582,7 @@ function skalerBilde(img, maks) {
 }
 
 // Hvert bilde hører til et prosjekt (og evt. underkategori): { id, p, u }
-const bildeTekst = b => (b && b.p ? `${b.p}${b.u ? " › " + b.u : ""}` : "uten prosjekt");
+const bildeTekst = b => (b && b.p ? `${b.p}${b.u ? " › " + b.u : ""}` : b && b.f ? "Felles" : "Privat");
 async function velgBildeProsjekt(sted, nøk) {
   const par = [];
   const ny = (p, u) => {
@@ -1626,7 +1627,7 @@ async function leggTilBildeMed(sted, nøk, kilde, pu) {
   fm.write(bildeSti(id, false), Data.fromJPEG(skalerBilde(img, 1000), 0.8));
   fm.write(bildeSti(id, true), Data.fromJPEG(skalerBilde(img, 360), 0.7));
   const n = hentNotat(sted, nøk);
-  n.bilder.push({ id, p: pu.p, u: pu.u, k: "" });
+  n.bilder.push(pu.f ? { id, p: "", u: "", k: "", f: true } : pu.p ? { id, p: pu.p, u: pu.u || "", k: "" } : { id, p: "", u: "", k: "" });
   settNotat(sted, nøk, n);
   return id;
 }
@@ -2538,7 +2539,7 @@ async function slettDag(sted, nøk, iTidslinje) {
   const deler = [];
   if (reg.start || reg.slutt || reg.lunsj !== null) deler.push("manuelle tider");
   if (reg.linjer.length) deler.push(`${reg.linjer.length} prosjektlinje${reg.linjer.length === 1 ? "" : "r"}`);
-  if (n.tekst || n.pnotater.length) deler.push("notat");
+  if (n.tekst || n.felles || n.pnotater.length) deler.push("notat");
   if (n.bilder.length) deler.push(`${n.bilder.length} bilde${n.bilder.length === 1 ? "" : "r"}`);
   if (ak && ak.sted === sted && ak.nøk === nøk) deler.push("pågående prosjekt");
   const a = new Alert();
@@ -2720,12 +2721,12 @@ async function prosjektRapportDialog(sted, innst, per) {
   data.forEach(pr =>
     pr.dagDetalj.forEach(dg => {
       const n = hentNotat(sted, dg.nøk);
-      dg.tekst = bv <= 1 ? [...n.pnotater.filter(t => t.p === pr.navn).map(t => t.t), ...sjefNotater(dg.nøk, pr.navn).map(x => "Sjef: " + x.tekst)].filter(Boolean).join("\n") : "";
+      dg.tekst = bv <= 1 ? [n.felles, ...n.pnotater.filter(t => t.p === pr.navn).map(t => t.t), ...sjefNotater(dg.nøk, pr.navn).map(x => "Sjef: " + x.tekst)].filter(Boolean).join("\n") : "";
       const sjefB = bv === 0 ? sjefNotater(dg.nøk, pr.navn).filter(x => x.bilde).map(x => sjefBildeB64(x.id)).filter(Boolean) : [];
       dg.bilder =
         bv === 0
           ? n.bilder
-              .filter(b => b.p === pr.navn && (!valgtUnder || !b.u || valgtUnder.includes(b.u)))
+              .filter(b => (b.p === pr.navn || (b.f && !b.p)) && (!valgtUnder || !b.u || valgtUnder.includes(b.u)))
               .map(b => {
                 try {
                   return { b: fm.read(bildeSti(b.id, false)).toBase64String(), k: [b.u, b.k].filter(Boolean).join(": ") };
@@ -2877,7 +2878,7 @@ function forsideData(sted, innst) {
         timer,
         linjer: r.linjer.map(linjeTekst).concat(sjefNotater(nøk).map(x => "Sjef: " + x.tekst)),
         notat: notatTekstAlle(n),
-        antallNotat: (n.tekst ? 1 : 0) + n.pnotater.length + n.bilder.length,
+        antallNotat: (n.tekst ? 1 : 0) + (n.felles ? 1 : 0) + n.pnotater.length + n.bilder.length,
       };
     });
   return {
@@ -2895,6 +2896,7 @@ function forsideData(sted, innst) {
       ["bytt", "Start/bytt prosjekt …", ak ? puTekst(ak) : "ingen pågående", false],
       ["notat", "Notat og bilder i dag", "tekst og bilder", false],
       ["reg", "Registrering", "andre dager, prosjekter", false],
+      ["sok", "Søk", "notater, bilder, kunder, steder", false],
       ["rapporter", "Rapporter", "prosjekt, logg, timeliste", false],
       ...(synkAktiv(innst) && ventendeForslag().length ? [["forslag", `Forslag fra sjef (${ventendeForslag().length})`, "godkjenn eller avslå", true]] : []),
       ["tidslinje", "Tidslinje", "importer og se oversikt", false],
@@ -2998,7 +3000,7 @@ ${DAGSIDE_CSS}
 <script>
 var D = ${data};
 var Y0 = ${Math.max(0, Math.round(y || 0))};
-var T = D.tider, L = D.linjer, B = D.bilder, N = D.pnotater, DN = D.dagnotat;
+var T = D.tider, L = D.linjer, B = D.bilder, N = D.pnotater, DN = D.dagnotat, FN = D.felles;
 var ed = -1, nyP = false, nyU = false, bOpen = D.åpne || null, nb = null, slettKlar = "";
 function esc(t){return String(t==null?"":t).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function tilMin(s){var m=/^(\d{1,2}):(\d{2})$/.exec(String(s||""));if(!m)return null;var t=+m[1]*60+ +m[2];return t<1440?t:null}
@@ -3025,13 +3027,15 @@ function leggP(navn){if(navn&&!D.prosjekter.some(function(p){return p.navn===nav
 function leggU(p,u){if(!u)return;leggP(p);var x=D.prosjekter.filter(function(q){return q.navn===p})[0];if(x.under.indexOf(u)<0)x.under.push(u)}
 var tim=null;
 function nav(u){(window.__nav||function(x){location.href=x})(u)}
-function snap(){return {tider:T,linjer:L,bilder:B,pnotater:N,dagnotat:DN}}
+function snap(){return {tider:T,linjer:L,bilder:B,pnotater:N,dagnotat:DN,felles:FN}}
 function lagre(){clearTimeout(tim);tim=setTimeout(function(){nav("tidpaasted://lagre?d="+encodeURIComponent(JSON.stringify(snap()))+"&y="+Math.round(window.scrollY)+"&t="+Date.now())},450)}
 function handling(type,ekstra){clearTimeout(tim);var o=snap();o.x=ekstra||{};nav("tidpaasted://"+type+"?d="+encodeURIComponent(JSON.stringify(o))+"&y="+Math.round(window.scrollY)+"&t="+Date.now())}
 function chips(liste,valgt,att,nyAtt){
   var h="";liste.forEach(function(n){h+='<span class="ch'+(n===valgt?' på':'')+'" '+att+'="'+esc(n)+'">'+esc(n)+'</span>'});
   if(nyAtt)h+='<span class="ch ny" '+nyAtt+'>+ Ny</span>';return h;
 }
+function bLab(b){return b.p?b.p+(b.u?" › "+b.u:""):(b.f?"Felles":"Privat")}
+function visChips(cur,att,fAtt,pAtt,fOn,pOn){return '<span class="ch'+(fOn?' på':'')+'" '+fAtt+'="1">Felles</span><span class="ch'+(pOn?' på':'')+'" '+pAtt+'="1">Privat</span>'}
 function oppdaterSum(){
   var el=document.getElementById("sum");if(!el)return;
   var t=total(),f=fordelt(-1),igjen=t-f;
@@ -3064,7 +3068,7 @@ function render(){
   // Bilder
   h+='<div class="kort2"><h3>Bilder</h3><div class="gr">';
   B.forEach(function(b,i){
-    h+='<div class="th" data-b="'+i+'" style="background-image:url('+(D.thumbs[b.id]?"'"+D.thumbs[b.id]+"'":"none")+')"><span>'+esc(b.p+(b.u?" › "+b.u:""))+'</span>'+(b.k?'<i>✎</i>':'')+'</div>';
+    h+='<div class="th" data-b="'+i+'" style="background-image:url('+(D.thumbs[b.id]?"'"+D.thumbs[b.id]+"'":"none")+')"><span>'+esc(bLab(b))+'</span>'+(b.k?'<i>✎</i>':'')+'</div>';
   });
   h+='<div class="th pl" data-nb="1">+ Bilde</div></div></div>';
   // Prosjektnotater
@@ -3074,7 +3078,8 @@ function render(){
   });
   h+='<div class="add2" data-nn="1">+ Notat</div><div class="lite">Prosjektnotater og bilder kan deles med sjef.</div></div>';
   // Privat
-  h+='<div class="kort2"><h3>Privat dagsnotat</h3><textarea id="dn" placeholder="Bare for deg. Deles ikke med sjef.">'+esc(DN)+'</textarea></div>';
+  h+='<div class="kort2"><h3>Felles dagsnotat</h3><textarea id="fn" placeholder="Til dagen som helhet. Deles med sjef.">'+esc(FN)+'</textarea><div class="lite">Deles på prosjektene du har ført tid på denne dagen. Bilder merket «Felles» følger med.</div></div>';
+  h+='<div class="kort2"><h3>Privat dagsnotat</h3><textarea id="dn" placeholder="Bare for deg. Deles aldri. Bilder merket «Privat» hører hit.">'+esc(DN)+'</textarea></div>';
   h+='<div class="knapp2 r" data-sd="1">Slett dagen …</div>';
   document.getElementById("app").innerHTML=h;
   oppdaterSum();
@@ -3096,23 +3101,23 @@ function linjeEd(i){
 function tegnArk(){
   var a=document.getElementById("ark"),h="";
   if(nb){
-    h='<div class="ark"><h2><span>Nytt bilde</span><span style="color:var(--acc)" data-lukk="1">Lukk</span></h2><label class="lite">Hører til prosjekt</label>'+chips(pNavn(),nb.p,"data-nbp",'data-nbnyp="1"');
+    h='<div class="ark"><h2><span>Nytt bilde</span><span style="color:var(--acc)" data-lukk="1">Lukk</span></h2><label class="lite">Hvem skal se bildet?</label>'+visChips(null,"","data-nbf","data-nbpv",nb.mode==="f",nb.mode==="p")+chips(pNavn(),nb.mode?"":nb.p,"data-nbp",'data-nbnyp="1"');
     if(nb.nyp)h+='<input type="text" id="nbnyp" placeholder="Navn på nytt prosjekt" value="">';
-    h+='<label class="lite">Underkategori (valgfritt)</label>'+chips(underFor(nb.p),nb.u,"data-nbu")+'<span class="ch'+(!nb.u?' på':'')+'" data-nbu="">Ingen</span>';
+    if(!nb.mode)h+='<label class="lite">Underkategori (valgfritt)</label>'+chips(underFor(nb.p),nb.u,"data-nbu")+'<span class="ch'+(!nb.u?' på':'')+'" data-nbu="">Ingen</span>';
     h+='<div class="knapp2" data-kam="kamera">Ta bilde</div><div class="knapp2" data-kam="bibl">Velg fra bibliotek</div></div>';
   } else if(bOpen!==null&&B[bOpen]){
     var b=B[bOpen];
     h='<div class="ark"><h2><span>Bilde</span><span style="color:var(--acc)" data-lukk="1">Ferdig</span></h2><div class="stor" style="background-image:url('+(D.thumbs[b.id]?"'"+D.thumbs[b.id]+"'":"none")+')"></div>';
     h+='<div class="knapp2" data-vis="1" style="margin:0 0 10px">Vis i full størrelse</div><label class="lite">Kommentar (f.eks. forklar teknikken)</label><textarea id="bk" placeholder="Skriv kommentar til bildet …">'+esc(b.k||"")+'</textarea>';
-    h+='<label class="lite">Hører til prosjekt</label>'+chips(pNavn(),b.p,"data-bp");
-    h+='<label class="lite">Underkategori</label>'+chips(underFor(b.p),b.u,"data-bu")+'<span class="ch'+(!b.u?' på':'')+'" data-bu="">Ingen</span>';
+    h+='<label class="lite">Hvem skal se bildet?</label>'+visChips(null,"","data-bf","data-bpv",!b.p&&b.f,!b.p&&!b.f)+chips(pNavn(),b.p,"data-bp");
+    if(b.p)h+='<label class="lite">Underkategori</label>'+chips(underFor(b.p),b.u,"data-bu")+'<span class="ch'+(!b.u?' på':'')+'" data-bu="">Ingen</span>';
     h+='<div class="knapp2 r" data-bd="1">'+(slettKlar==="b"?"Trykk igjen for å slette bildet":"Slett bilde")+'</div></div>';
   }
   a.innerHTML=h;
 }
 function tid(v){return v&&tilMin(v)!==null?v:null}
 document.addEventListener("click",function(e){
-  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam]");
+  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam],[data-bf],[data-bpv],[data-nbf],[data-nbpv]");
   if(!t)return;
   var d=t.dataset, l=ed>=0?(L[ed]||null):null;
   if(d.l!==undefined){T.lunsj=+d.l}
@@ -3129,22 +3134,27 @@ document.addEventListener("click",function(e){
   else if(d.rest!==undefined&&l){l.min=Math.max(0,total()-fordelt(ed))}
   else if(d.ld!==undefined){if(slettKlar==="l"+d.ld){L.splice(+d.ld,1);ed=-1;slettKlar=""}else{slettKlar="l"+d.ld;render();return}}
   else if(d.b!==undefined){bOpen=+d.b;slettKlar=""}
-  else if(d.nb!==undefined){nb={p:sistP(),u:"",nyp:false}}
+  else if(d.nb!==undefined){nb={p:sistP(),u:"",nyp:false,mode:""}}
   else if(d.nn!==undefined){N.push({id:"n"+Date.now().toString(36),p:sistP(),t:""})}
   else if(d.nd!==undefined){if(slettKlar==="n"+d.nd){N.splice(+d.nd,1);slettKlar=""}else{slettKlar="n"+d.nd;render();return}}
   else if(d.sd!==undefined){handling("slettdag");return}
   else if(d.lukk!==undefined){nb=null;bOpen=null;slettKlar=""}
-  else if(d.bp!==undefined&&bOpen!==null){B[bOpen].p=d.bp;if(underFor(d.bp).indexOf(B[bOpen].u)<0)B[bOpen].u=""}
+  else if(d.bp!==undefined&&bOpen!==null){B[bOpen].p=d.bp;B[bOpen].f=false;if(underFor(d.bp).indexOf(B[bOpen].u)<0)B[bOpen].u=""}
+  else if(d.bf!==undefined&&bOpen!==null){B[bOpen].p="";B[bOpen].u="";B[bOpen].f=true}
+  else if(d.bpv!==undefined&&bOpen!==null){B[bOpen].p="";B[bOpen].u="";B[bOpen].f=false}
   else if(d.bu!==undefined&&bOpen!==null){B[bOpen].u=d.bu}
   else if(d.vis!==undefined&&bOpen!==null){handling("stor",{id:B[bOpen].id});return}
   else if(d.bd!==undefined&&bOpen!==null){if(slettKlar==="b"){B.splice(bOpen,1);bOpen=null;slettKlar=""}else{slettKlar="b";render();return}}
-  else if(d.nbp!==undefined&&nb){nb.p=d.nbp;nb.u=""}
+  else if(d.nbp!==undefined&&nb){nb.p=d.nbp;nb.u="";nb.mode=""}
+  else if(d.nbf!==undefined&&nb){nb.mode="f"}
+  else if(d.nbpv!==undefined&&nb){nb.mode="p"}
   else if(d.nbu!==undefined&&nb){nb.u=d.nbu}
   else if(d.nbnyp!==undefined&&nb){nb.nyp=!nb.nyp}
   else if(d.kam!==undefined&&nb){
     var np=document.getElementById("nbnyp");var p=nb.p;
     if(np&&np.value.trim()){p=np.value.trim();leggP(p)}
-    if(!p){alert("Velg prosjekt først");return}
+    if(nb.mode){handling("bilde",{kilde:d.kam,p:"",u:"",f:nb.mode==="f"});return}
+    if(!p){alert("Velg prosjekt, Felles eller Privat først");return}
     handling("bilde",{kilde:d.kam,p:p,u:nb.u||""});return}
   render();lagre();
 });
@@ -3159,6 +3169,7 @@ document.addEventListener("change",function(e){
 document.addEventListener("input",function(e){
   var t=e.target;
   if(t.id==="dn"){DN=t.value;lagre()}
+  else if(t.id==="fn"){FN=t.value;lagre()}
   else if(t.dataset.nt!==undefined){N[+t.dataset.nt].t=t.value;lagre()}
   else if(t.id==="eb"&&ed>=0&&L[ed]){L[ed].b=t.value;lagre()}
   else if(t.id==="bk"&&bOpen!==null&&B[bOpen]){B[bOpen].k=t.value;lagre()}
@@ -3189,9 +3200,10 @@ async function dagsside(sted, nøk, initFn, etter) {
       tider: { start: reg.start || null, slutt: reg.slutt || null, lunsj: reg.lunsj },
       linjer: reg.linjer.map(l => Object.assign({}, l)),
       prosjekter: prosj.map(x => ({ navn: x.navn, under: Array.isArray(x.under) ? x.under.slice() : [] })).sort((a, b) => (a.navn < b.navn ? -1 : 1)),
-      bilder: n.bilder.map(b => ({ id: b.id, p: b.p || "", u: b.u || "", k: b.k || "" })),
+      bilder: n.bilder.map(b => ({ id: b.id, p: b.p || "", u: b.u || "", k: b.k || "", f: !!b.f && !b.p })),
       pnotater: n.pnotater.map(t => ({ id: t.id, p: t.p, t: t.t })),
       dagnotat: n.tekst || "",
+      felles: n.felles || "",
       thumbs: {},
       sistP: (lastMan().siste && lastMan().siste.p) || "",
       åpne: åpne === undefined ? null : åpne,
@@ -3220,7 +3232,12 @@ async function dagsside(sted, nøk, initFn, etter) {
         .map(l => Object.assign({}, l, { p: String(l.p || "").trim(), u: String(l.u || "").trim(), b: String(l.b || "").trim(), min: Math.round(+l.min) || 0 }))
         .filter(l => l.p && l.min > 0);
       const gml = hentNotat(sted, nøk);
-      const bilder = (s.bilder || []).filter(b => b && b.id).map(b => ({ id: b.id, p: String(b.p || "").trim(), u: String(b.u || "").trim(), k: String(b.k || "").trim() }));
+      const bilder = (s.bilder || []).filter(b => b && b.id).map(b => {
+          const p = String(b.p || "").trim();
+          const o = { id: b.id, p, u: p ? String(b.u || "").trim() : "", k: String(b.k || "").trim() };
+          if (!p && b.f) o.f = true;
+          return o;
+        });
       gml.bilder.forEach(b => {
         if (!bilder.some(x => x.id === b.id))
           [false, true].forEach(tum => {
@@ -3239,7 +3256,7 @@ async function dagsside(sted, nøk, initFn, etter) {
       pnotater.forEach(x => bruk(x.p, ""));
       m.siste = siste;
       settReg(sted, nøk, reg);
-      settNotat(sted, nøk, { tekst: String(s.dagnotat || "").trim(), bilder, pnotater });
+      settNotat(sted, nøk, { tekst: String(s.dagnotat || "").trim(), felles: String(s.felles || "").trim(), bilder, pnotater });
       if (etter) etter();
       return true;
     } catch (e) {
@@ -3266,7 +3283,7 @@ async function dagsside(sted, nøk, initFn, etter) {
       const b = hentNotat(sted, nøk).bilder.find(x => x.id === o.x.id);
       if (b) await QuickLook.present(bildeSti(b.id, false), false);
     } else if (t.type === "bilde") {
-      const pu = { p: o.x.p, u: o.x.u || "" };
+      const pu = { p: o.x.p, u: o.x.u || "", f: !!o.x.f };
       const id = await leggTilBildeMed(sted, nøk, o.x.kilde, pu);
       await wv.loadHTML(bygg(t.y, id ? hentNotat(sted, nøk).bilder.findIndex(b => b.id === id) : undefined));
     } else if (t.type === "slettdag") {
@@ -3314,6 +3331,293 @@ async function dagsside(sted, nøk, initFn, etter) {
   await wv.loadHTML(bygg(0));
   await wv.present(true);
   // siste ventende lagring
+  await tøm();
+}
+
+// ===== Søk: notater, bilder, kunder/prosjekter og steder =====
+const STEDIDX = () => fm.joinPath(NOTATDIR(), "stedsindeks.json");
+let stedsindeks = null;
+function lastStedsindeks() {
+  if (stedsindeks) return stedsindeks;
+  stedsindeks = {};
+  try {
+    if (fm.fileExists(STEDIDX())) {
+      const o = JSON.parse(fm.readString(STEDIDX()));
+      if (o && typeof o === "object" && !Array.isArray(o)) stedsindeks = o;
+    }
+  } catch (e) {}
+  return stedsindeks;
+}
+// Husker hvilke steder (navn og adresse) du var på hver dag, så de kan søkes opp senere
+async function oppdaterStedsindeks(rå, innst, sted) {
+  try {
+    const idx = lastStedsindeks();
+    let endret = false;
+    for (const d of rå) {
+      const st = [...(d.før ? d.før.steder : [])];
+      d.hull.forEach(h => h.steder.forEach(s => st.push(s)));
+      const navn = [];
+      for (const s of st) {
+        const a = await navnFor(s.loc, innst);
+        const b = await adresseFor(s.loc);
+        [a, b].forEach(x => {
+          if (x && x !== "hjemme" && !/^-?\d+\.\d+,-?\d+\.\d+$/.test(x) && !navn.includes(x)) navn.push(x);
+        });
+      }
+      const k = `${sted}|${d.nøkkel}`;
+      if (JSON.stringify(idx[k] || []) !== JSON.stringify(navn)) {
+        if (navn.length) idx[k] = navn;
+        else delete idx[k];
+        endret = true;
+      }
+    }
+    if (endret) {
+      if (!fm.fileExists(NOTATDIR())) fm.createDirectory(NOTATDIR(), true);
+      fm.writeString(STEDIDX(), JSON.stringify(idx));
+    }
+  } catch (e) {
+    dbg("stedsindeks feilet: " + (e && e.message ? e.message : e));
+  }
+}
+
+// Alle dager med noe å søke i
+function byggSøkDager() {
+  const m = lastMan();
+  const n = lastNotater();
+  const si = lastStedsindeks();
+  const sjef = lastSynk().notater || [];
+  const nøkler = new Set([...Object.keys(m.dager || {}), ...Object.keys(n), ...Object.keys(si)]);
+  const ut = [];
+  nøkler.forEach(k => {
+    const i = k.lastIndexOf("|");
+    const sted = k.slice(0, i);
+    const dag = k.slice(i + 1);
+    const reg = (m.dager || {})[k] || { linjer: [] };
+    const nt = hentNotat(sted, dag);
+    const lin = (reg.linjer || []).map(l => ({ p: l.p, u: l.u || "", b: l.b || "", min: l.min || 0 }));
+    const tekst = [];
+    if (nt.tekst) tekst.push({ l: "Privat", t: nt.tekst });
+    if (nt.felles) tekst.push({ l: "Felles", t: nt.felles });
+    nt.pnotater.forEach(x => x.t && tekst.push({ l: x.p, t: x.t }));
+    sjef.filter(x => x.dag === dag && x.tekst).forEach(x => tekst.push({ l: "Sjef" + (x.p ? " · " + x.p : ""), t: x.tekst }));
+    const bilder = nt.bilder.map(b => ({ id: b.id, p: b.p || "", u: b.u || "", k: b.k || "", f: !!b.f }));
+    const steder = si[k] || [];
+    if (!lin.length && !tekst.length && !bilder.length && !steder.length) return;
+    ut.push({ k, sted, dag, lin, tekst, bilder, steder });
+  });
+  ut.sort((a, b) => (a.dag < b.dag ? 1 : a.dag > b.dag ? -1 : 0));
+  return ut;
+}
+
+const SØK_CSS = `
+.sk h1{font-size:26px;margin:0 0 8px}
+.sk input[type=search],.sk select{font:inherit;width:100%;padding:10px 12px;border:0;border-radius:12px;background:var(--kort);color:var(--fg);min-height:42px;-webkit-appearance:none}
+.sk .rad{display:flex;gap:8px;margin:8px 0}
+.sk .rad>*{flex:1;min-width:0}
+.sk .ch{display:inline-block;padding:6px 11px;border-radius:14px;background:var(--kort);font-size:14px;margin:0 6px 6px 0}
+.sk .ch.på{background:var(--acc2);color:var(--acc);font-weight:600}
+.sk .oppsum{background:var(--kort);border-radius:14px;padding:12px;margin:8px 0}
+.sk .oppsum b{font-size:18px}
+.sk .oppsum small{color:var(--mut);display:block;margin-top:2px}
+.sk .kn{display:inline-block;margin:8px 8px 0 0;padding:7px 12px;border-radius:12px;background:var(--acc2);color:var(--acc);font-weight:600;font-size:14px}
+.sk .res{background:var(--kort);border-radius:14px;padding:12px;margin:0 0 10px}
+.sk .res .t{display:flex;justify-content:space-between;font-weight:600}
+.sk .res .p{color:var(--mut);font-size:13px;margin:2px 0 6px}
+.sk .res .s{font-size:14px;margin:4px 0;white-space:pre-wrap;word-break:break-word}
+.sk .res .s i{font-style:normal;color:var(--mut);font-size:12px;display:block}
+.sk mark{background:#ffd60a55;color:inherit;border-radius:3px}
+.sk .g{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin-top:8px}
+.sk .th{aspect-ratio:1;border-radius:8px;background:var(--grå) center/cover}
+.sk .tom{color:var(--mut);text-align:center;padding:30px 0}
+.sk .mer{text-align:center;color:var(--acc);padding:12px}
+`;
+
+function byggSøkHtml(D, y) {
+  const data = JSON.stringify(D).replace(/</g, "\\u003c");
+  return String.raw`<!doctype html><html lang="nb"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>
+${OVERSIKT_CSS}
+${SØK_CSS}
+</style></head><body class="sk"><div id="app"><h1>Søk</h1>
+<input type="search" id="q" placeholder="Kunde, adresse, notat, #etikett …" autocomplete="off" autocapitalize="off">
+<div class="rad"><select id="per"><option value="0">Alle datoer</option><option value="30">Siste 30 dager</option><option value="90">Siste 90 dager</option><option value="365">Siste år</option></select><select id="pro"><option value="">Alle prosjekter</option></select></div>
+<div id="fl"></div><div id="tags"></div><div id="sum"></div><div id="res"></div></div>
+<script>
+var D = ${data};
+var Y0 = ${Math.max(0, Math.round(y || 0))};
+var DAGER = D.dager, S = D.s || {};
+var have = {}, vis = 40, tim = null, ttim = null;
+var MND = ["januar","februar","mars","april","mai","juni","juli","august","september","oktober","november","desember"];
+var UKE = ["sø","ma","ti","on","to","fr","lø"];
+function esc(t){return String(t==null?"":t).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function tt(m){m=Math.round(m);var h=Math.floor(m/60),r=m%60;return h&&r?h+" t "+r+" min":h?h+" t":r+" min"}
+function dd(d){var x=new Date(+d.slice(0,4),+d.slice(5,7)-1,+d.slice(8,10));return UKE[x.getDay()]+" "+d.slice(8,10)+"."+d.slice(5,7)+"."+d.slice(0,4)}
+function lav(t){return String(t||"").toLowerCase()}
+DAGER.forEach(function(d){
+  var h=[d.dag,d.dag.slice(8,10)+"."+d.dag.slice(5,7)+"."+d.dag.slice(0,4),MND[+d.dag.slice(5,7)-1],d.sted];
+  d.p=[];d.min=0;
+  d.lin.forEach(function(l){d.min+=l.min;if(d.p.indexOf(l.p)<0)d.p.push(l.p);h.push(l.p,l.u,l.b)});
+  d.tekst.forEach(function(x){h.push(x.l,x.t)});
+  d.bilder.forEach(function(b){h.push(b.p,b.u,b.k,b.f?"felles":b.p?"":"privat")});
+  d.steder.forEach(function(s){h.push(s)});
+  d.h=lav(h.join(" \n "));
+  d.utenK=d.bilder.some(function(b){return !b.k});
+});
+function sett(){return {q:document.getElementById("q").value,per:document.getElementById("per").value,pro:document.getElementById("pro").value,bb:!!S.bb,uk:!!S.uk}}
+function nav(type,obj){obj=obj||{};obj.s=sett();var u="tidpaasted://"+type+"?d="+encodeURIComponent(JSON.stringify(obj))+"&y="+Math.round(window.scrollY)+"&t="+Date.now();(window.__nav||function(x){location.href=x})(u)}
+function tokens(){return lav(document.getElementById("q").value).split(/\s+/).filter(Boolean)}
+function treff(){
+  var tk=tokens(),per=+document.getElementById("per").value,pro=document.getElementById("pro").value;
+  var grense=null;if(per){var g=new Date();g.setDate(g.getDate()-per);grense=g.getFullYear()+"-"+("0"+(g.getMonth()+1)).slice(-2)+"-"+("0"+g.getDate()).slice(-2)}
+  return DAGER.filter(function(d){
+    if(grense&&d.dag<grense)return false;
+    if(pro&&d.p.indexOf(pro)<0)return false;
+    if(S.bb&&!d.bilder.length)return false;
+    if(S.uk&&!d.utenK)return false;
+    for(var i=0;i<tk.length;i++)if(d.h.indexOf(tk[i])<0)return false;
+    return true;
+  });
+}
+function mark(t,tk){
+  var s=esc(t);tk.forEach(function(k){if(!k)return;var e=esc(k).replace(/[.*+?^$()|[\]\\{}]/g,"\\$&");s=s.replace(new RegExp("("+e+")","gi"),"<mark>$1</mark>")});return s;
+}
+function treffLinjer(d,tk){
+  var ut=[];
+  function har(t){var l=lav(t);return tk.some(function(k){return l.indexOf(k)>=0})}
+  d.tekst.forEach(function(x){if(!tk.length||har(x.t)||har(x.l))ut.push({l:x.l,t:x.t})});
+  d.lin.forEach(function(l){var t=l.p+(l.u?" › "+l.u:"")+(l.b?": "+l.b:"");if(tk.length&&har(t))ut.push({l:"Tid · "+tt(l.min),t:t})});
+  d.bilder.forEach(function(b){if(b.k&&(!tk.length||har(b.k)||har(b.p+" "+b.u)))ut.push({l:"Bilde"+(b.p?" · "+b.p:b.f?" · Felles":" · Privat"),t:b.k})});
+  d.steder.forEach(function(s){if(tk.length&&har(s))ut.push({l:"Sted",t:s})});
+  return ut.slice(0,5);
+}
+function tegn(){
+  var tk=tokens(),r=treff(),min=0,h="";
+  r.forEach(function(d){min+=d.min});
+  var sum="";
+  if(r.length){
+    var f=r[r.length-1].dag,s=r[0].dag;
+    sum='<div class="oppsum"><b>'+r.length+(r.length==1?" dag":" dager")+" · "+tt(min)+'</b><small>'+dd(f)+(f!==s?" – "+dd(s):"")+'</small>';
+    var pm={};DAGER.length&&tk.length&&r.forEach(function(d){d.lin.forEach(function(l){var n=lav(l.p);if(tk.every(function(k){return n.indexOf(k)>=0})){pm[l.p]=pm[l.p]||{min:0,dager:{}};pm[l.p].min+=l.min;pm[l.p].dager[d.dag]=1}})});
+    Object.keys(pm).forEach(function(p){sum+='<small>'+esc(p)+': '+Object.keys(pm[p].dager).length+' dager med '+tt(pm[p].min)+' ført på prosjektet</small>'});
+    sum+='<span class="kn" data-del="1">Del datoliste</span><span class="kn" data-rap="1">Prosjektrapport …</span></div>';
+  }
+  document.getElementById("sum").innerHTML=sum;
+  r.slice(0,vis).forEach(function(d){
+    h+='<div class="res" data-dag="'+esc(d.k)+'"><div class="t"><span>'+esc(dd(d.dag))+'</span><span>'+(d.min?tt(d.min):"")+'</span></div>';
+    if(d.p.length)h+='<div class="p">'+esc(d.p.join(", "))+'</div>';
+    treffLinjer(d,tk).forEach(function(x){h+='<div class="s"><i>'+esc(x.l)+'</i>'+mark(x.t,tk)+'</div>'});
+    if(d.bilder.length){
+      h+='<div class="g">';d.bilder.slice(0,8).forEach(function(b){h+='<div class="th" data-id="'+esc(b.id)+'" data-st="'+esc(b.id)+'"'+(have[b.id]?' style="background-image:url(\''+have[b.id]+'\')"':'')+'></div>'});
+      h+='</div>';if(d.bilder.length>8)h+='<div class="p">+ '+(d.bilder.length-8)+' bilder</div>';
+    }
+    h+='</div>';
+  });
+  if(r.length>vis)h+='<div class="mer" data-mer="1">Vis flere ('+(r.length-vis)+')</div>';
+  if(!r.length)h='<div class="tom">'+(DAGER.length?"Ingen treff":"Ingenting å søke i ennå")+'</div>';
+  document.getElementById("res").innerHTML=h;
+  bestillTum();
+}
+function bestillTum(){
+  clearTimeout(ttim);ttim=setTimeout(function(){
+    var ids=[];document.querySelectorAll(".th[data-st]").forEach(function(e){var i=e.getAttribute("data-st");if(!have[i]&&ids.indexOf(i)<0)ids.push(i)});
+    if(ids.length)nav("tumb",{ids:ids.slice(0,40)});
+  },200);
+}
+function setThumbs(o){
+  Object.keys(o).forEach(function(i){have[i]=o[i]});
+  document.querySelectorAll(".th[data-st]").forEach(function(e){var u=have[e.getAttribute("data-st")];if(u)e.style.backgroundImage="url('"+u+"')"});
+}
+function bygg(){
+  var pro=document.getElementById("pro"),ps={};DAGER.forEach(function(d){d.p.forEach(function(p){ps[p]=1})});
+  Object.keys(ps).sort().forEach(function(p){var o=document.createElement("option");o.textContent=p;o.value=p;pro.appendChild(o)});
+  document.getElementById("q").value=S.q||"";document.getElementById("per").value=S.per||"0";pro.value=S.pro||"";
+  var tg={};DAGER.forEach(function(d){(d.h.match(/#[\wæøå-]+/g)||[]).forEach(function(t){tg[t]=(tg[t]||0)+1})});
+  var tl=Object.keys(tg).sort(function(a,b){return tg[b]-tg[a]}).slice(0,12);
+  document.getElementById("tags").innerHTML=tl.map(function(t){return '<span class="ch" data-tag="'+esc(t)+'">'+esc(t)+'</span>'}).join("");
+  fl();
+}
+function fl(){document.getElementById("fl").innerHTML='<span class="ch'+(S.bb?' på':'')+'" data-bb="1">Bare med bilder</span><span class="ch'+(S.uk?' på':'')+'" data-uk="1">Bilder uten kommentar</span>'}
+function tekstListe(){
+  var r=treff().slice().reverse();
+  return r.map(function(d){return dd(d.dag)+(d.min?" · "+tt(d.min):"")+(d.p.length?" · "+d.p.join(", "):"")}).join("\n");
+}
+document.addEventListener("input",function(e){if(e.target.id==="q"){vis=40;clearTimeout(tim);tim=setTimeout(tegn,150)}});
+document.addEventListener("change",function(e){if(e.target.id==="per"||e.target.id==="pro"){vis=40;tegn()}});
+document.addEventListener("click",function(e){
+  var t=e.target.closest("[data-tag],[data-bb],[data-uk],[data-del],[data-rap],[data-mer],.th[data-id],[data-dag]");if(!t)return;
+  if(t.dataset.tag){var q=document.getElementById("q");q.value=(q.value.trim()+" "+t.dataset.tag).trim();vis=40;tegn()}
+  else if(t.dataset.bb){S.bb=!S.bb;fl();tegn()}
+  else if(t.dataset.uk){S.uk=!S.uk;fl();tegn()}
+  else if(t.dataset.del){nav("del",{tekst:tekstListe()})}
+  else if(t.dataset.rap){var r=treff();nav("rapport",{sted:r.length?r[0].sted:""})}
+  else if(t.dataset.mer){vis+=40;tegn()}
+  else if(t.dataset.id){e.stopPropagation();nav("stor",{id:t.dataset.id})}
+  else if(t.dataset.dag){var k=t.dataset.dag,i=k.lastIndexOf("|");nav("dag",{sted:k.slice(0,i),dag:k.slice(i+1)})}
+});
+bygg();tegn();
+if(Y0)window.scrollTo(0,Y0);
+</script></body></html>`;
+}
+
+async function søkSide(innst) {
+  const wv = new WebView();
+  let st = { q: "", per: "0", pro: "", bb: false, uk: false };
+  const bygg = y => byggSøkHtml({ dager: byggSøkDager(), s: st }, y);
+  const kø = [];
+  let opptatt = false;
+  const behandle = async t => {
+    const o = t.d || {};
+    if (o.s) st = o.s;
+    if (t.type === "dag") {
+      await dagsside(o.sted, o.dag, null, null);
+      await wv.loadHTML(bygg(t.y));
+    } else if (t.type === "stor") {
+      const sti = bildeSti(o.id, false);
+      if (fm.fileExists(sti)) await QuickLook.present(sti, false);
+    } else if (t.type === "tumb") {
+      const ut = {};
+      (o.ids || []).forEach(id => {
+        try {
+          ut[id] = "data:image/jpeg;base64," + fm.read(bildeSti(id, true)).toBase64String();
+        } catch (e) {}
+      });
+      if (wv.evaluateJavaScript) await wv.evaluateJavaScript("setThumbs(" + JSON.stringify(ut) + ")", false);
+    } else if (t.type === "del") {
+      if (typeof ShareSheet !== "undefined") await ShareSheet.present([o.tekst || ""]);
+    } else if (t.type === "rapport") {
+      await prosjektRapportDialog(o.sted || (lastInnst().sisteJobb || ""), innst, null);
+    }
+  };
+  const tøm = async () => {
+    if (opptatt) return;
+    opptatt = true;
+    try {
+      while (kø.length) await behandle(kø.shift());
+    } catch (e) {
+      dbg("søk-feil: " + (e && e.message ? e.message : e));
+    }
+    opptatt = false;
+  };
+  wv.shouldAllowRequest = req => {
+    const u = String(req.url);
+    if (u.indexOf("tidpaasted://") !== 0) return true;
+    const mt = /^tidpaasted:\/\/(\w+)/.exec(u);
+    if (!mt) return false;
+    const q = k => {
+      const r = new RegExp("[?&]" + k + "=([^&]*)").exec(u);
+      return r ? r[1] : "";
+    };
+    let d = null;
+    try {
+      d = JSON.parse(decodeURIComponent(q("d")));
+    } catch (e) {
+      return false;
+    }
+    kø.push({ type: mt[1], d, y: parseInt(q("y"), 10) || 0 });
+    if (typeof Timer !== "undefined") Timer.schedule(30, false, tøm);
+    return false;
+  };
+  await wv.loadHTML(bygg(0));
+  await wv.present(true);
   await tøm();
 }
 
@@ -3865,6 +4169,15 @@ function byggDelt(innst) {
   return { linjer, prosjekter, svar: lastSynk().behandlet };
 }
 // Bilder som er knyttet til et prosjekt deles med sjefen (kan slås av). Bilder uten prosjekt deles aldri.
+// Prosjekter det er ført tid på denne dagen (nøkkel «sted|dag»). Felles notat og felles bilder deles under disse.
+function dagsProsjekter(k) {
+  const i = k.lastIndexOf("|");
+  const ut = [];
+  hentReg(k.slice(0, i), k.slice(i + 1)).linjer.forEach(l => {
+    if (l.p && !ut.includes(l.p)) ut.push(l.p);
+  });
+  return ut;
+}
 function byggBilder(innst) {
   if (innst.synk && innst.synk.delBilder === false) return [];
   const navnAnsatt = innst.ansatt || "Ansatt";
@@ -3873,6 +4186,7 @@ function byggBilder(innst) {
   Object.keys(n).forEach(k => {
     (n[k].bilder || []).forEach(b => {
       if (b && b.id && b.p) ut.push({ id: b.id, dag: nøkDato(k), p: b.p, u: b.u || "", k: b.k || "", av: navnAnsatt });
+      else if (b && b.id && b.f) dagsProsjekter(k).forEach(p => ut.push({ id: b.id, dag: nøkDato(k), p, u: "", k: b.k || "", av: navnAnsatt }));
     });
   });
   return ut;
@@ -3884,6 +4198,7 @@ function byggProsjektNotater(innst) {
   const ut = [];
   const n = lastNotater();
   Object.keys(n).forEach(k => {
+    if (n[k].felles) dagsProsjekter(k).forEach(p => ut.push({ id: "f" + k.slice(k.lastIndexOf("|") + 1) + "-" + p.replace(/\W/g, "").slice(0, 12), dag: nøkDato(k), p, tekst: n[k].felles, av: navnAnsatt }));
     (n[k].pnotater || []).forEach(t => {
       if (t && t.id && t.p && t.t) ut.push({ id: t.id, dag: nøkDato(k), p: t.p, tekst: t.t, av: navnAnsatt });
     });
@@ -4922,6 +5237,7 @@ async function forsideVis(innst) {
     else if (type === "notat") await dagsside(sted, nøk || dag0(), null, null);
     else if (type === "reg") await registreringMeny(sted, dag0());
     else if (type === "dag") await dagMeny(sted, nøk);
+    else if (type === "sok") await søkSide(innst);
     else if (type === "rapporter") {
       if ((await rapportMeny(innst, sted)) === "tidslinje") await tidslinjeØkt(innst);
     } else if (type === "tidslinje") await tidslinjeØkt(innst);
@@ -5095,6 +5411,7 @@ async function tidslinjeØkt(innst0, lås = null) {
   });
   if (!lås) await stillSpørsmål(rå, svar, innst, jobb.navn);
   await byggStedTekster(rå, innst);
+  await oppdaterStedsindeks(rå, innst, jobb.navn);
   perSistLagret = "";
   lagrePeriode(jobb.navn, per, manuell, svar, true);
 
@@ -5154,9 +5471,9 @@ async function tidslinjeØkt(innst0, lås = null) {
           dato: d.dato,
           info: `${tider} · lunsj ${d.lunsjMin} min · ${tidMs(d.timerMs)}${faktisk}`,
           linjer: linjer.map(linjeTekst),
-          tekst: [ag ? "" : d.notat, ag ? "" : n.tekst, ...n.pnotater.filter(t => !filter || filter.includes(t.p)).map(t => `${t.p}: ${t.t}`)].filter(Boolean).join("\n"),
+          tekst: [ag ? "" : d.notat, ag ? "" : n.tekst, n.felles, ...n.pnotater.filter(t => !filter || filter.includes(t.p)).map(t => `${t.p}: ${t.t}`)].filter(Boolean).join("\n"),
           bilder: n.bilder
-            .filter(b => !filter || filter.includes(b.p))
+            .filter(b => (ag ? bildeDelt(b) : true) && (!filter || filter.includes(b.p) || (b.f && !b.p)))
             .map(b => {
               try {
                 return { b: fm.read(bildeSti(b.id, false)).toBase64String(), k: [b.p ? b.p + (b.u ? " › " + b.u : "") : "", b.k].filter(Boolean).join(": ") };
@@ -5279,6 +5596,7 @@ async function tidslinjeØkt(innst0, lås = null) {
           else {
             await velgOgGiNavn(st, innst);
             await byggStedTekster(rå, innst);
+            await oppdaterStedsindeks(rå, innst, jobb.navn);
           }
         },
         slett: async () => {
@@ -5410,7 +5728,7 @@ async function tidslinjeØkt(innst0, lås = null) {
       dager.forEach(d => {
         const n = hentNotat(jobb.navn, d.nøkkel);
         const tid = `${hm(d.rader[0].inn)}–${hmUt(d.rader[d.rader.length - 1].ut, d.dato)}`;
-        a.addAction(`${UKEDAG[d.dato.getDay()]} ${dm(d.dato)} · ${tid} · ${tidMs(d.timerMs)}${d.hopp ? " (utelatt)" : ""}${n.tekst || n.pnotater.length || n.bilder.length ? " ✎" : ""}`);
+        a.addAction(`${UKEDAG[d.dato.getDay()]} ${dm(d.dato)} · ${tid} · ${tidMs(d.timerMs)}${d.hopp ? " (utelatt)" : ""}${n.tekst || n.felles || n.pnotater.length || n.bilder.length ? " ✎" : ""}`);
       });
       const v = await sheetMedAvbryt(a, dager.length, "Tilbake");
       dbg(`dagvalg ${v}`);
