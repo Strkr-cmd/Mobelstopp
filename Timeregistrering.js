@@ -5275,7 +5275,7 @@ async function synkInnstillinger(innst) {
 
 // ==== STEMPLING VIA SNARVEI → GITHUB (stempel/) START
 // Snarveien legger en liten fil i det private repoet: stempel/<tid>-<handling>.json
-//   {"h":"start|slutt|bytt","d":"2026-12-17","t":"08:15","p":"Prosjekt","u":"Under","sted":"Jobb"}
+//   {"h":"start|slutt|bytt","t":"08:15","p":"Prosjekt","u":"Under","sted":"Jobb"}   (d og t kan utelates: da brukes filnavnet)
 // Appen henter filene ved oppstart, stempler stille (egne stemplinger i appen vinner) og sletter dem.
 async function listStempel(innst) {
   const x = await ghKall(innst, innst.synk.privatRepo, "GET", "stempel");
@@ -5283,9 +5283,11 @@ async function listStempel(innst) {
   if (x.status !== 200 || !Array.isArray(x.json)) throw new Error(ghFeil(x));
   return x.json.filter(f => f.type === "file" && /\.json$/.test(f.name)).sort((a, b) => (a.name < b.name ? -1 : 1));
 }
-function bruksStempel(innst, s) {
-  const d = String(s.d || "");
-  const t = String(s.t || "");
+function bruksStempel(innst, s, filnavn) {
+  // Dato og klokkeslett kan utelates: da brukes tidspunktet i filnavnet (åååå-MM-ddTHH-mm-ss)
+  const fn = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})/.exec(filnavn || "");
+  const d = String(s.d || (fn ? fn[1] : ""));
+  const t = String(s.t || (fn ? fn[2] + ":" + fn[3] : "")).replace(/^(\d{1,2})[.,](\d{2})$/, "$1:$2");
   const dm_ = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
   const tm = /^(\d{1,2}):(\d{2})$/.exec(t);
   if (!dm_ || !tm) return "ugyldig dato/tid";
@@ -5337,9 +5339,9 @@ async function behandleStempler(innst) {
           if (!g) continue;
           let s = null;
           try {
-            s = JSON.parse(g.tekst);
+            s = JSON.parse(g.tekst.replace(/[\u201c\u201d\u201e]/g, '"'));
           } catch (e) {}
-          const feil = s ? bruksStempel(innst, s) : "ugyldig JSON";
+          const feil = s ? bruksStempel(innst, s, f.name) : "ugyldig JSON";
           sd.stemplet[f.name] = feil ? "feil: " + feil : "ok";
           if (feil) dbg(`stempel ${f.name}: ${feil}`);
           else {
@@ -5370,7 +5372,7 @@ async function stemplerHjelp(innst) {
   const repo = s.eier && s.privatRepo ? `${s.eier}/${s.privatRepo}` : "<eier>/<privat repo>";
   await melding(
     "Stemple via Snarveier uten å åpne appen",
-    `Snarveien legger en liten fil i ${repo} under stempel/. Neste gang du åpner Timeregistrering, hentes den og stemplingen legges inn med riktig klokkeslett. Dine egne stemplinger i appen går alltid foran.\n\nSnarvei (Hent innhold fra URL):\nURL: https://api.github.com/repos/${repo}/contents/stempel/TS-start.json\nMetode: PUT\nHoder: Authorization = Bearer <token>, Accept = application/vnd.github+json, X-GitHub-Api-Version = 2022-11-28\nBody (JSON): message = «stempel», content = Base64 av:\n{"h":"start","d":"DAG","t":"TID","p":"Hotell","u":"Gardiner"}\n\nTS = dato i formatet åååå-MM-dd'T'HH-mm-ss, DAG = åååå-MM-dd, TID = HH:mm (alt fra «Gjeldende dato»). h kan være start, slutt eller bytt. p og u er valgfrie.\n\nBruk et eget fine-grained token som bare gir lese- og skrivetilgang (Contents) til det private repoet. Gi aldri bort snarveien med token i.`
+    `Snarveien legger en liten fil i ${repo} under stempel/. Neste gang du åpner Timeregistrering, hentes den og stemplingen legges inn med riktig klokkeslett. Dine egne stemplinger i appen går alltid foran.\n\nSnarvei (Hent innhold fra URL):\nURL: https://api.github.com/repos/${repo}/contents/stempel/TS-start.json\nMetode: PUT\nHoder: Authorization = Bearer <token>, Accept = application/vnd.github+json, X-GitHub-Api-Version = 2022-11-28\nBody (JSON): message = «stempel», content = Base64 av:\n{"h":"start","t":"07:30","p":"Hotell","u":"Gardiner"}\n\nTS = Gjeldende dato i formatet åååå-MM-dd'T'HH-mm-ss. «t» er klokkeslettet du vil registrere; utelat det for å bruke nåtid. h kan være start, slutt eller bytt. p og u er valgfrie.\n\nBruk et eget fine-grained token som bare gir lese- og skrivetilgang (Contents) til det private repoet. Gi aldri bort snarveien med token i.`
   );
 }
 // ==== STEMPLING VIA SNARVEI → GITHUB SLUTT
