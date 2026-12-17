@@ -299,6 +299,187 @@ const esc = s =>
   String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 
+// ==== GRAFISKE DIALOGER START
+// Alle dialoger (new GAlert()) vises som grafiske kort inni den åpne siden (WebView) i stedet for Scriptables egne knapper.
+// Uten åpen side (oppstartsmenyen, snarveier) brukes vanlig Scriptable-dialog.
+const VV = [];
+const PICKER = { aktiv: false, slutt: 0, gen: 0, ferdig: Promise.resolve(), slipp: null };
+function pickerStart() {
+  PICKER.aktiv = true;
+  PICKER.gen++;
+  PICKER.ferdig = new Promise(r => (PICKER.slipp = r));
+}
+function pickerSlutt() {
+  PICKER.aktiv = false;
+  PICKER.slutt = Date.now();
+  if (PICKER.slipp) PICKER.slipp();
+}
+// Viser en side og holder styr på hvilken som er øverst. Hvis kamera/bibliotek lukker siden, åpnes den igjen.
+async function presenterVV(wv) {
+  const rec = { wv, kø: Promise.resolve() };
+  rec.lukket = new Promise(r => (rec.slipp = r));
+  VV.push(rec);
+  try {
+    for (;;) {
+      await wv.present(true);
+      if (!(PICKER.aktiv || Date.now() - PICKER.slutt < 2500) || rec.gen === PICKER.gen) break;
+      rec.gen = PICKER.gen; // åpner bare én gang per kamera-/bibliotekbruk
+      if (PICKER.aktiv) await PICKER.ferdig;
+      await new Promise(r => (typeof Timer !== "undefined" ? Timer.schedule(300 + 400 * VV.indexOf(rec), false, r) : setTimeout(r, 300)));
+    }
+  } finally {
+    const i = VV.indexOf(rec);
+    if (i >= 0) VV.splice(i, 1);
+    rec.slipp();
+  }
+}
+let GRAFISK_DIALOG = false; // settes i main() ut fra innstillingen
+
+const OV_CSS = `
+#gov{position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;font:16px -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;--gb:#fff;--gf:#000;--gk:#f2f2f7;--gs:#6c6c70;--ga:#0a84ff;--gr:#ff3b30}
+@media (prefers-color-scheme:dark){#gov{--gb:#1c1c1e;--gf:#fff;--gk:#2c2c2e;--gs:#9a9aa0}}
+#gov .gk{width:100%;max-width:560px;max-height:calc(100% - 100px);background:var(--gb);color:var(--gf);border-radius:20px 20px 0 0;padding:16px 14px calc(18px + env(safe-area-inset-bottom));display:flex;flex-direction:column;box-shadow:0 -6px 30px rgba(0,0,0,.35)}
+#gov h2{margin:0 0 6px;font-size:19px;line-height:1.25;text-align:center}
+#gov .gm{color:var(--gs);font-size:14.5px;line-height:1.4;white-space:pre-wrap;text-align:center;margin:0 0 10px;overflow:auto;max-height:34vh;-webkit-user-select:text;user-select:text}
+#gov .gl{overflow:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:8px;padding:2px 0}
+#gov .gt{display:block;width:100%;box-sizing:border-box;padding:15px 14px;border:0;border-radius:14px;background:var(--gk);color:var(--gf);font:inherit;font-size:17px;text-align:center;touch-action:manipulation}
+#gov .gt:active{opacity:.55}
+#gov .gt.p{background:var(--ga);color:#fff;font-weight:600}
+#gov .gt.d{color:var(--gr)}
+#gov .gc{margin-top:10px;background:transparent;color:var(--ga);font-size:16.5px;padding:10px}
+#gov input{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:17px;padding:12px;border:0;border-radius:12px;background:var(--gk);color:var(--gf);margin:0 0 8px;-webkit-user-select:text;user-select:text}
+`;
+// Kjøres inni siden. __CFG__ byttes ut med dialogens data. completion() gir svaret tilbake til Scriptable.
+const OV_JS = `(function(){
+var C=__CFG__;
+var gamle=document.getElementById("gov");if(gamle)gamle.remove();
+var st=document.getElementById("govst");
+if(!st){st=document.createElement("style");st.id="govst";st.textContent=__CSS__;document.head.appendChild(st)}
+var o=document.createElement("div");o.id="gov";
+var k=document.createElement("div");k.className="gk";o.appendChild(k);
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e}
+if(C.t)k.appendChild(el("h2","",C.t));
+if(C.m)k.appendChild(el("div","gm",C.m));
+var ins=[];
+C.f.forEach(function(f){var i=document.createElement("input");i.type=f.s?"password":"text";i.placeholder=f.ph||"";i.value=f.v||"";i.setAttribute("autocapitalize","none");i.setAttribute("autocorrect","off");k.appendChild(i);ins.push(i)});
+var l=el("div","gl");k.appendChild(l);
+var fer=false,prev=document.documentElement.style.overflow;
+function ferdig(v){if(fer)return;fer=true;var f=ins.map(function(i){return i.value});o.remove();document.documentElement.style.overflow=prev;completion({v:v,f:f})}
+var førsteNormal=true;
+C.v.forEach(function(a,i){
+  if(a.t==="Avbryt"&&C.c)return;
+  var b=el("button","gt"+(a.k==="d"?" d":(førsteNormal&&C.f.length?" p":"")),a.t);
+  if(a.k!=="d")førsteNormal=false;
+  b.addEventListener("click",function(){ferdig(i)});l.appendChild(b)});
+if(C.c){var c=el("button","gt gc",C.c);c.addEventListener("click",function(){ferdig(-1)});k.appendChild(c)}
+document.documentElement.style.overflow="hidden";
+document.body.appendChild(o);
+})()`;
+
+async function visOverlay(rec, a) {
+  const cfg = { t: a.title || "", m: a.message || "", v: a.valg, c: a.cancel, f: a.felt };
+  const js = OV_JS.replace("__CFG__", () => JSON.stringify(cfg)).replace("__CSS__", () => JSON.stringify(OV_CSS));
+  const kjør = async () => {
+    const r = await Promise.race([rec.wv.evaluateJavaScript(js, true), rec.lukket.then(() => ({ v: -1, f: [] }))]);
+    return r || { v: -1, f: [] };
+  };
+  const løfte = rec.kø.then(kjør, kjør);
+  rec.kø = løfte.catch(() => {});
+  const r = await løfte;
+  a.verdier = r.f || [];
+  return typeof r.v === "number" ? r.v : -1;
+}
+
+class GAlert {
+  constructor() {
+    this.title = "";
+    this.message = "";
+    this.valg = [];
+    this.felt = [];
+    this.cancel = null;
+    this.verdier = null;
+    this.nativ = null;
+  }
+  addAction(t) {
+    this.valg.push({ t: String(t), k: "n" });
+  }
+  addDestructiveAction(t) {
+    this.valg.push({ t: String(t), k: "d" });
+  }
+  addCancelAction(t) {
+    this.cancel = String(t);
+  }
+  addTextField(ph, v) {
+    this.felt.push({ ph: ph || "", v: v === undefined || v === null ? "" : String(v), s: false });
+  }
+  addSecureTextField(ph, v) {
+    this.felt.push({ ph: ph || "", v: v === undefined || v === null ? "" : String(v), s: true });
+  }
+  textFieldValue(i) {
+    if (this.verdier) return this.verdier[i] === undefined ? "" : this.verdier[i];
+    if (this.nativ) return this.nativ.textFieldValue(i);
+    return this.felt[i] ? this.felt[i].v : "";
+  }
+  async present() {
+    return this.vis(false);
+  }
+  async presentSheet() {
+    return this.vis(true);
+  }
+  async vis(ark) {
+    const rec = VV[VV.length - 1];
+    if (rec && GRAFISK_DIALOG && !SNARVEI && typeof rec.wv.evaluateJavaScript === "function") {
+      try {
+        return await visOverlay(rec, this);
+      } catch (e) {
+        dbg("grafisk dialog feilet, bruker vanlig: " + (e && e.message ? e.message : e));
+      }
+    }
+    const a = new Alert();
+    a.title = this.title;
+    a.message = this.message;
+    this.valg.forEach(x => (x.k === "d" ? a.addDestructiveAction(x.t) : a.addAction(x.t)));
+    if (this.cancel !== null) a.addCancelAction(this.cancel);
+    this.felt.forEach(f => (f.s ? a.addSecureTextField(f.ph, f.v) : a.addTextField(f.ph, f.v)));
+    this.nativ = a;
+    return ark ? await a.presentSheet() : await a.present();
+  }
+}
+// ==== GRAFISKE DIALOGER SLUTT
+
+// ==== BILDER FRA KAMERA/BIBLIOTEK INNI SIDEN START
+// Kamera og bibliotek åpnes av selve siden (fil-valg), så siden lukkes ikke og du kan ta flere bilder på rad.
+const BILDE_HTML = `<input type="file" id="fkam" accept="image/*" capture="environment" style="display:none"><input type="file" id="fbib" accept="image/*" multiple style="display:none">`;
+const BILDE_JS = `
+window.__nye=[];var __bt=0;
+function lesBilde(fil,cb){var u=URL.createObjectURL(fil),im=new Image();
+  im.onload=function(){function sk(m,q){var s=Math.min(1,m/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(im.naturalWidth*s));c.height=Math.max(1,Math.round(im.naturalHeight*s));c.getContext("2d").drawImage(im,0,0,c.width,c.height);return c.toDataURL("image/jpeg",q).split(",")[1]}
+    var id="b"+Date.now().toString(36)+(__bt++).toString(36)+Math.floor(Math.random()*1296).toString(36);
+    var o={id:id,full:sk(1000,0.8),tum:sk(360,0.7)};URL.revokeObjectURL(u);cb(o)};
+  im.onerror=function(){URL.revokeObjectURL(u);cb(null)};im.src=u}
+function velgBilder(kilde,cb){var inp=document.getElementById(kilde==="kamera"?"fkam":"fbib");inp.value="";
+  inp.onchange=function(){var fs=[].slice.call(inp.files||[]),ut=[],n=0;if(!fs.length)return;
+    fs.forEach(function(f){lesBilde(f,function(o){if(o){window.__nye.push(o);ut.push({id:o.id,tum:o.tum})}if(++n===fs.length&&ut.length)cb(ut)})})};
+  inp.click()}
+`;
+// Henter bildene siden har lest, skriver filene og gir id-ene
+async function hentNyeBilder(wv) {
+  let l = [];
+  try {
+    const t = await wv.evaluateJavaScript("(function(){var r=JSON.stringify(window.__nye||[]);window.__nye=[];return r})()");
+    l = JSON.parse(t || "[]");
+  } catch (e) {
+    dbg("hentNyeBilder feilet: " + (e && e.message ? e.message : e));
+  }
+  if (l.length && !fm.fileExists(NOTATDIR())) fm.createDirectory(NOTATDIR(), true);
+  l.forEach(o => {
+    fm.write(bildeSti(o.id, false), Data.fromBase64String(o.full));
+    fm.write(bildeSti(o.id, true), Data.fromBase64String(o.tum));
+  });
+  return l.map(o => o.id);
+}
+// ==== BILDER FRA KAMERA/BIBLIOTEK INNI SIDEN SLUTT
+
 // ---------- Regneark (.xlsx uten ekstern bibliotek) ----------
 const enc = s => {
   const b = unescape(encodeURIComponent(s));
@@ -1600,7 +1781,7 @@ async function velgBildeProsjekt(sted, nøk) {
   const ak = lastMan().aktiv;
   if (ak && ak.sted === sted && ak.nøk === nøk) ny(ak.p, ak.u);
   hentReg(sted, nøk).linjer.forEach(l => ny(l.p, l.u));
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Hvilket prosjekt hører bildet til?";
   par.forEach(x => a.addAction(bildeTekst(x)));
   a.addAction("Annet prosjekt …");
@@ -1626,11 +1807,13 @@ async function leggTilBilde(sted, nøk, kilde) {
 // Henter et bilde fra kamera/bibliotek og lagrer fil + miniatyr. Gir id eller null.
 async function skaffBildeFil(kilde) {
   let img = null;
+  pickerStart();
   try {
     img = kilde === "kamera" ? await Photos.fromCamera() : await Photos.fromLibrary();
   } catch (e) {
     img = null;
   }
+  pickerSlutt();
   if (!img) return null;
   if (!fm.fileExists(NOTATDIR())) fm.createDirectory(NOTATDIR(), true);
   const id = "b" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
@@ -1676,7 +1859,7 @@ function tumUrl(id) {
 async function redigerNotat(sted, d) {
   for (;;) {
     const n = hentNotat(sted, d.nøkkel);
-    const a = new Alert();
+    const a = new GAlert();
     a.title = `Notat – ${UKEDAG[d.dato.getDay()]} ${dmy(d.dato)}`;
     a.message = `${n.tekst ? n.tekst : "Ingen notat ennå."}\n${n.bilder.length ? n.bilder.map((b, i) => `Bilde ${i + 1}: ${bildeTekst(b)}`).join("\n") : "Ingen bilder"}`;
     a.addAction(n.tekst ? "Endre notat" : "Skriv notat");
@@ -1695,7 +1878,7 @@ async function redigerNotat(sted, d) {
     const hva = valg[v];
     if (!hva) return;
     if (hva === "skriv") {
-      const t = new Alert();
+      const t = new GAlert();
       t.title = "Notat";
       t.addTextField("Skriv her", n.tekst);
       t.addAction("Lagre");
@@ -1707,13 +1890,13 @@ async function redigerNotat(sted, d) {
     } else if (hva === "bibl" || hva === "kamera") {
       await leggTilBilde(sted, d.nøkkel, hva);
     } else if (hva === "fjern") {
-      const f = new Alert();
+      const f = new GAlert();
       f.title = "Fjern hvilket bilde?";
       n.bilder.forEach((b, i) => f.addAction(`Bilde ${i + 1} · ${bildeTekst(b)}`));
       const i = await sheetMedAvbryt(f, n.bilder.length, "Lukk");
       if (i >= 0) fjernBilde(sted, d.nøkkel, i);
     } else if (hva === "endre") {
-      const f = new Alert();
+      const f = new GAlert();
       f.title = "Endre prosjekt på hvilket bilde?";
       n.bilder.forEach((b, i) => f.addAction(`Bilde ${i + 1} · ${bildeTekst(b)}`));
       const i = await sheetMedAvbryt(f, n.bilder.length, "Lukk");
@@ -1790,7 +1973,7 @@ function settAlias(loc, navn) {
 async function giNavn(loc, innst) {
   const nå = await navnFor(loc, innst);
   const adr = await adresseFor(loc);
-  const t = new Alert();
+  const t = new GAlert();
   t.title = "Gi stedet navn";
   t.message = `Adresse: ${adr}\nGjelder alle steder innen ${NAVN_RADIUS} m. La feltet stå tomt for å bruke adressen igjen.`;
   t.addTextField("f.eks. Narvesen", aliasFor(loc) || "");
@@ -1815,7 +1998,7 @@ async function velgOgGiNavn(steder, innst) {
   if (unike.length === 1) return await giNavn(unike[0].loc, innst);
   const navn = [];
   for (const s of unike) navn.push(await navnFor(s.loc, innst));
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Hvilket sted?";
   navn.forEach(n => a.addAction(n));
   const v = await sheetMedAvbryt(a, navn.length, "Avbryt");
@@ -1834,7 +2017,7 @@ async function stedsnavnMeny(innst) {
       await melding("Ingen steder ennå", "Egne navn lages fra spørsmålene om reise via andre steder, fra dagsmenyen («Gi steder navn …») eller her når en periode er åpen.");
       return;
     }
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Stedsnavn";
     a.message = "Trykk på et sted for å endre navnet.";
     rader.forEach(r => a.addAction(r.tekst));
@@ -1934,7 +2117,7 @@ const overlappende = (sted, fra, til) => lastLogg().filter(e => e.sted === sted 
 
 // Etter eksport: spør om den ble sendt, og logg i så fall
 async function spørSendt(sted, per, type, etter) {
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Sendt til arbeidsgiver?";
   a.message = `Logger perioden så jeg kan varsle deg hvis du registrerer den på nytt.`;
   a.addAction("Ja, sendt i dag");
@@ -1957,7 +2140,7 @@ async function sjekkLogg(sted, per) {
         ? `Perioden ${kortDato(e.fra)}–${kortDato(e.til)} er allerede sendt inn ${kortDato(e.sendt)}.`
         : `Overlapper perioden ${kortDato(e.fra)}–${kortDato(e.til)}, sendt inn ${kortDato(e.sendt)}.`
     ))].slice(0, 3);
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Allerede sendt inn";
     a.message = `${linjer.join("\n")}\n\nVil du fortsatt registrere denne perioden?`;
     a.addAction("Ja, fortsett");
@@ -1976,7 +2159,7 @@ async function visLogg(sted, per, låsFn) {
       .map((e, i) => ({ e, i }))
       .sort((a, b) => (a.e.sendt < b.e.sendt ? 1 : -1))
       .slice(0, 20);
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Innsendingslogg";
     a.message = l.length ? "Trykk på en oppføring for å låse opp eller slette den." : "Ingenting er logget ennå.";
     l.forEach(x => a.addAction(`${hentLås(x.e.sted, x.e.fra, x.e.til) ? "🔒 " : ""}${kortDato(x.e.sendt)} · ${x.e.sted} · ${kortDato(x.e.fra)}–${kortDato(x.e.til)} (${TYPETEKST[x.e.type] || x.e.type})`));
@@ -1984,7 +2167,7 @@ async function visLogg(sted, per, låsFn) {
     const v = await sheetMedAvbryt(a, l.length + (per ? 1 : 0), "Lukk");
     if (v < 0) return;
     if (v < l.length) {
-      const b = new Alert();
+      const b = new GAlert();
       b.title = "Oppføring";
       b.message = `${l[v].e.sted}, ${kortDato(l[v].e.fra)}–${kortDato(l[v].e.til)}`;
       const lk = hentLås(l[v].e.sted, l[v].e.fra, l[v].e.til);
@@ -2007,7 +2190,7 @@ async function visLogg(sted, per, låsFn) {
 
 // Sikkerhetskopi av innstillinger, logg og notater (bilder tas ikke med)
 async function sikkerhetskopiMeny(innst) {
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Sikkerhetskopi";
   a.message = "Filkopien inneholder innstillinger, innsendingslogg og notattekster (bilder tas ikke med). I tillegg lages det automatisk en kopi av alle datafilene én gang per dag, og de 5 siste beholdes i Data/Backup.";
   a.addAction("Lag sikkerhetskopi");
@@ -2027,7 +2210,7 @@ async function sikkerhetskopiMeny(innst) {
       await melding("Ukjent fil", "Dette ser ikke ut som en sikkerhetskopi fra denne appen.");
       return;
     }
-    const b = new Alert();
+    const b = new GAlert();
     b.title = "Gjenopprette?";
     b.message = "Innstillinger, logg og notater erstattes med innholdet i filen.";
     b.addDestructiveAction("Gjenopprett");
@@ -2170,7 +2353,7 @@ async function manuellDialog(sted, d, rå) {
   for (;;) {
     const reg = hentReg(sted, d.nøkkel);
     const tl = rå && !rå.manuellDag ? `${hm(rå.blokker[0].s)}–${hmUt(rå.blokker[rå.blokker.length - 1].e, rå.dato)}` : "ingen data";
-    const a = new Alert();
+    const a = new GAlert();
     a.title = `Manuell registrering – ${UKEDAG[d.dato.getDay()]} ${dmy(d.dato)}`;
     a.message = `Tidslinje: ${tl}\nStart: ${reg.start || "fra tidslinje"}\nSlutt: ${reg.slutt || "fra tidslinje"}\nLunsj: ${reg.lunsj === null ? "standard" : reg.lunsj + " min"}`;
     ["Sett start", "Sett slutt", "Sett lunsj", "Bruk tidslinjens start", "Bruk tidslinjens slutt", "Bruk standard lunsj", "Fjern all manuell registrering"].forEach(x => a.addAction(x));
@@ -2200,7 +2383,7 @@ async function manuellDialog(sted, d, rå) {
 async function velgUnder(p) {
   const x = lastMan().prosjekter.find(y => y.navn === p);
   const liste = x && Array.isArray(x.under) ? x.under.slice() : [];
-  const a = new Alert();
+  const a = new GAlert();
   a.title = `${p}: underkategori`;
   a.message = "F.eks. Lage maler, Klippe til, Sy, Trekking";
   liste.forEach(n => a.addAction(n));
@@ -2210,7 +2393,7 @@ async function velgUnder(p) {
   if (v < 0) return undefined;
   if (v < liste.length) return liste[v];
   if (v === liste.length) {
-    const t = new Alert();
+    const t = new GAlert();
     t.title = "Ny underkategori";
     t.addTextField("f.eks. Klippe til", "");
     t.addAction("Lagre");
@@ -2225,7 +2408,7 @@ async function velgUnder(p) {
 async function velgPU(medHopp) {
   const m = lastMan();
   const aktive = prosjektListe(false);
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Hvilket prosjekt?";
   const valg = [];
   if (m.siste && m.siste.p) {
@@ -2249,7 +2432,7 @@ async function velgPU(medHopp) {
   if (x.t === "hopp") return null;
   let p = x.n;
   if (x.t === "ny") {
-    const t = new Alert();
+    const t = new GAlert();
     t.title = "Nytt prosjekt";
     t.addTextField("f.eks. Kulturhuset", "");
     t.addAction("Lagre");
@@ -2267,7 +2450,7 @@ async function velgPU(medHopp) {
 async function redigerLinje(linje, igjenMin) {
   let pu = linje ? { p: linje.p, u: linje.u || "" } : null;
   if (linje) {
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Endre linje";
     a.message = linjeTekst(linje);
     a.addAction("Timer og beskrivelse");
@@ -2286,7 +2469,7 @@ async function redigerLinje(linje, igjenMin) {
   let b0 = linje ? linje.b : "";
   let min0 = linje ? linje.min : igjenMin > 0 ? igjenMin : 0;
   for (;;) {
-    const t = new Alert();
+    const t = new GAlert();
     t.title = puTekst(pu);
     t.message = "Timer: 3:30, 3,5 eller 3t30";
     t.addTextField("Timer", min0 ? fmtMin(min0) : "");
@@ -2311,7 +2494,7 @@ async function rapportDialog(sted, d) {
     const total = Math.round(d.timerMs / MIN);
     const fordelt = reg.linjer.reduce((s, l) => s + l.min, 0);
     const n = hentNotat(sted, d.nøkkel);
-    const a = new Alert();
+    const a = new GAlert();
     a.title = `Rapport – ${UKEDAG[d.dato.getDay()]} ${dmy(d.dato)}`;
     a.message = `Timer: ${tidTekst(total)} · fordelt ${tidTekst(fordelt)} · ikke fordelt ${tidTekst(Math.max(0, total - fordelt))}${fordelt > total ? "\nOBS: mer enn dagens timer er fordelt" : ""}\n${reg.linjer.map(l => "• " + linjeTekst(l)).join("\n")}\n${n.bilder.length} bilde${n.bilder.length === 1 ? "" : "r"}${n.tekst ? " · notat lagt inn" : ""}`;
     a.addAction("Legg til prosjekttid");
@@ -2330,7 +2513,7 @@ async function rapportDialog(sted, d) {
       await redigerNotat(sted, d);
     } else {
       const i = v - 2;
-      const b = new Alert();
+      const b = new GAlert();
       b.title = linjeTekst(reg.linjer[i]);
       b.addAction("Endre");
       b.addAction("Slett");
@@ -2357,7 +2540,7 @@ const klTilDato = (nå, kl) => new Date(nå.getFullYear(), nå.getMonth(), nå.g
 async function velgTid(tittel, nå, spør, ønsket, type) {
   if (ønsket !== undefined && ønsket !== null && tilMin(ønsket) !== null) return klTilDato(nå, tilMin(ønsket));
   if (spør === false) return nå;
-  const a = new Alert();
+  const a = new GAlert();
   a.title = tittel;
   a.message = `Klokka er ${hm(nå)}`;
   a.addAction(`Ja, ${hm(nå)}`);
@@ -2425,7 +2608,7 @@ async function stempleInn(sted, o = {}) {
 async function stempleInn2(sted, o, nå, nøk, t) {
   const reg = hentReg(sted, nøk);
   if (reg.start && reg.start !== hm(t)) {
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Start er allerede satt";
     a.message = `Start i dag er ${reg.start}. Overskrive med ${hm(t)}?`;
     a.addAction("Overskriv");
@@ -2509,7 +2692,7 @@ async function finnSted(innst, ønsket) {
   if (innst.sisteJobb) return innst.sisteJobb;
   if (navn.length === 1) return navn[0];
   if (navn.length > 1) {
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Hvilket arbeidssted?";
     navn.forEach(n => a.addAction(n));
     const v = await sheetMedAvbryt(a, navn.length, "Avbryt");
@@ -2518,7 +2701,7 @@ async function finnSted(innst, ønsket) {
     lagreInnst(innst);
     return navn[v];
   }
-  const t = new Alert();
+  const t = new GAlert();
   t.title = "Navn på arbeidsstedet";
   t.message = "Brukes ved registrering. Bruk samme navn når du senere velger sted fra tidslinjen.";
   t.addTextField("f.eks. Tromsø Møbelstopp", "");
@@ -2563,7 +2746,7 @@ async function slettDag(sted, nøk, iTidslinje) {
   if (n.tekst || n.felles || n.pnotater.length) deler.push("notat");
   if (n.bilder.length) deler.push(`${n.bilder.length} bilde${n.bilder.length === 1 ? "" : "r"}`);
   if (ak && ak.sted === sted && ak.nøk === nøk) deler.push("pågående prosjekt");
-  const a = new Alert();
+  const a = new GAlert();
   a.title = `Slette ${dmy(datoFraNøkkel(nøk))}?`;
   a.message =
     (deler.length ? `Dette fjernes: ${deler.join(", ")}.` : "Det er ingenting manuelt registrert denne dagen.") +
@@ -2591,7 +2774,7 @@ async function dagMenyGammel(sted, nøk) {
   for (;;) {
     const d = dagStub(sted, nøk);
     const reg = hentReg(sted, nøk);
-    const a = new Alert();
+    const a = new GAlert();
     a.title = `${UKEDAG[d.dato.getDay()]} ${dmy(d.dato)}`;
     a.message = `Start ${reg.start || "–"} · Slutt ${reg.slutt || "–"} · ${reg.linjer.length} prosjektlinje${reg.linjer.length === 1 ? "" : "r"}`;
     a.addAction("Start, slutt og lunsj");
@@ -2613,13 +2796,13 @@ async function prosjekterMeny() {
       await melding("Ingen prosjekter ennå", "Prosjekter opprettes når du velger «Nytt prosjekt» ved stempling eller prosjekttid.");
       return;
     }
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Prosjekter";
     l.forEach(x => a.addAction(`${x.navn}${x.ferdig ? " (ferdig)" : ""}${x.ref ? " · " + x.ref : ""}`));
     const v = await sheetMedAvbryt(a, l.length, "Ferdig");
     if (v < 0) return;
     const x = l[v];
-    const b = new Alert();
+    const b = new GAlert();
     b.title = x.navn;
     b.addAction(x.ferdig ? "Åpne igjen" : "Merk som ferdig");
     b.addAction("Referanse (kunde/nr)");
@@ -2629,7 +2812,7 @@ async function prosjekterMeny() {
       x.ferdig = !x.ferdig;
       lagreMan();
     } else if (w === 1 || w === 2) {
-      const t = new Alert();
+      const t = new GAlert();
       t.title = w === 1 ? "Referanse" : "Nytt navn";
       t.addTextField(w === 1 ? "Kunde eller prosjektnr" : "Navn", w === 1 ? x.ref || "" : x.navn);
       t.addAction("Lagre");
@@ -2686,7 +2869,7 @@ function prosjektData(sted, fraNøk, tilNøk, filter, underFilter) {
 async function prosjektRapportDialog(sted, innst, per) {
   const nå = new Date();
   const valg = [];
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Prosjektrapport";
   a.message = "Hvilken periode?";
   const leggTil = (t, fra, til) => {
@@ -2702,7 +2885,7 @@ async function prosjektRapportDialog(sted, innst, per) {
   const { fra, til } = valg[v];
   const alle = prosjektData(sted, fra, til, null);
   if (!alle.length) return melding("Ingen prosjekttid", "Fant ingen prosjektlinjer i den perioden.");
-  const b = new Alert();
+  const b = new GAlert();
   b.title = "Hvilket prosjekt?";
   b.addAction("Alle prosjekter");
   alle.forEach(x => b.addAction(`${x.navn} (${tidTekst(x.min)})`));
@@ -2714,7 +2897,7 @@ async function prosjektRapportDialog(sted, innst, per) {
   if (w > 0 && data[0].under.length > 1) {
     const valgt = new Set();
     for (;;) {
-      const u = new Alert();
+      const u = new GAlert();
       u.title = "Underkategorier";
       u.message = valgt.size ? `${valgt.size} valgt. Trykk for å slå av/på.` : "Alle underkategorier tas med. Trykk for å velge bare noen.";
       data[0].under.forEach(x => u.addAction(`${valgt.has(x.navn) ? "✓ " : ""}${x.navn} (${tidTekst(x.min)})`));
@@ -2731,7 +2914,7 @@ async function prosjektRapportDialog(sted, innst, per) {
       data = prosjektData(sted, fra, til, data[0].navn, valgtUnder);
     }
   }
-  const bq = new Alert();
+  const bq = new GAlert();
   bq.title = "Notater og bilder";
   bq.message = "Notater og bilder som hører til prosjektet tas med, også kommentarene til bildene. Bilder gjør PDF-en større.";
   bq.addAction("Med notater og bilder");
@@ -2793,7 +2976,7 @@ async function forside(innst, sted) {
     const reg = hentReg(sted, nøk);
     const ak = lastMan().aktiv;
     const fordelt = reg.linjer.reduce((t, l) => t + l.min, 0);
-    const a = new Alert();
+    const a = new GAlert();
     a.title = `${sted} – ${UKEDAG[nå.getDay()]} ${dmy(nå)}`;
     const linjer = [`Inn: ${reg.start || "ikke stemplet"} · Ut: ${reg.slutt || "–"}`];
     if (ak) linjer.push(`Pågår: ${puTekst(ak)} siden ${hm(new Date(ak.fra))}${ak.nøk !== nøk ? " (" + ak.nøk + ")" : ""}`);
@@ -2829,7 +3012,7 @@ async function forside(innst, sted) {
 }
 async function registreringMeny(sted, nøk) {
   for (;;) {
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Registrering";
     const valg = [
       ["Stemple inn …", "inn"],
@@ -2852,7 +3035,7 @@ async function registreringMeny(sted, nøk) {
 // Rapporter: prosjektrapport og logg virker uten tidslinje; timeliste/regneark/dagsrapport krever den
 async function rapportMeny(innst, sted) {
   for (;;) {
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Rapporter";
     const valg = [
       ["Prosjektrapport (PDF)", "prosjekt"],
@@ -3029,8 +3212,9 @@ function byggDagsHtml(D, y) {
   return String.raw`<!doctype html><html lang="nb"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>
 ${OVERSIKT_CSS}
 ${DAGSIDE_CSS}
-</style></head><body class="ds"><div id="app"></div><div id="ark"></div>
+</style></head><body class="ds"><div id="app"></div><div id="ark"></div>${BILDE_HTML}
 <script>
+${BILDE_JS}
 var D = ${data};
 var Y0 = ${Math.max(0, Math.round(y || 0))};
 var T = D.tider, L = D.linjer, B = D.bilder, N = D.pnotater, DN = D.dagnotat, FN = D.felles;
@@ -3138,7 +3322,8 @@ function tegnArk(){
     h='<div class="ark"><h2><span>Nytt bilde</span><span style="color:var(--acc)" data-lukk="1">Lukk</span></h2><label class="lite">Hvem skal se bildet?</label>'+visChips(null,"","data-nbf","data-nbpv",nb.mode==="f",nb.mode==="p")+chips(pNavn(),nb.mode?"":nb.p,"data-nbp",'data-nbnyp="1"');
     if(nb.nyp)h+='<input type="text" id="nbnyp" placeholder="Navn på nytt prosjekt" value="">';
     if(!nb.mode)h+='<label class="lite">Underkategori (valgfritt)</label>'+chips(underFor(nb.p),nb.u,"data-nbu")+'<span class="ch'+(!nb.u?' på':'')+'" data-nbu="">Ingen</span>';
-    h+='<div class="knapp2" data-kam="kamera">Ta bilde</div><div class="knapp2" data-kam="bibl">Velg fra bibliotek</div></div>';
+    if(nb.antall)h+='<div class="lite" style="text-align:center;margin:4px 0 8px">'+nb.antall+' bilde'+(nb.antall>1?'r':'')+' lagt til. Ta flere, eller trykk Lukk.</div>';
+    h+='<div class="knapp2" data-kam="kamera">Ta bilde</div><div class="knapp2" data-kam="bibl">Velg fra bibliotek</div><div class="lite" data-kamn="kamera" style="text-align:center;margin-top:10px;text-decoration:underline">Virker ikke kameraet? Bruk Scriptable-kameraet</div></div>';
   } else if(bOpen!==null&&B[bOpen]){
     var b=B[bOpen];
     h='<div class="ark"><h2><span>Bilde</span><span style="color:var(--acc)" data-lukk="1">Ferdig</span></h2><div class="stor" style="background-image:url('+(D.thumbs[b.id]?"'"+D.thumbs[b.id]+"'":"none")+')"></div>';
@@ -3162,7 +3347,7 @@ function tegnArk(){
 }
 function tid(v){return v&&tilMin(v)!==null?v:null}
 document.addEventListener("click",function(e){
-  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam],[data-bf],[data-bpv],[data-nbf],[data-nbpv],[data-tegn],[data-pr],[data-pa],[data-ufjern]");
+  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam],[data-kamn],[data-bf],[data-bpv],[data-nbf],[data-nbpv],[data-tegn],[data-pr],[data-pa],[data-ufjern]");
   if(!t)return;
   var d=t.dataset, l=ed>=0?(L[ed]||null):null;
   if(d.l!==undefined){T.lunsj=+d.l}
@@ -3199,12 +3384,16 @@ document.addEventListener("click",function(e){
   else if(d.nbpv!==undefined&&nb){nb.mode="p"}
   else if(d.nbu!==undefined&&nb){nb.u=d.nbu}
   else if(d.nbnyp!==undefined&&nb){nb.nyp=!nb.nyp}
-  else if(d.kam!==undefined&&nb){
+  else if((d.kam!==undefined||d.kamn!==undefined)&&nb){
     var np=document.getElementById("nbnyp");var p=nb.p;
     if(np&&np.value.trim()){p=np.value.trim();leggP(p)}
-    if(nb.mode){handling("bilde",{kilde:d.kam,p:"",u:"",f:nb.mode==="f"});return}
-    if(!p){alert("Velg prosjekt, Felles eller Privat først");return}
-    handling("bilde",{kilde:d.kam,p:p,u:nb.u||""});return}
+    var meta=nb.mode?{p:"",u:"",f:nb.mode==="f"}:{p:p,u:nb.u||"",f:false};
+    if(!nb.mode&&!p){alert("Velg prosjekt, Felles eller Privat først");return}
+    if(d.kamn!==undefined){meta.kilde=d.kamn;handling("bilde",meta);return}
+    velgBilder(d.kam==="bibl"?"bibl":"kamera",function(ut){
+      ut.forEach(function(o){D.thumbs[o.id]="data:image/jpeg;base64,"+o.tum;B.push({id:o.id,p:meta.p,u:meta.u,k:"",f:meta.f,fo:"",pf:""})});
+      nb.antall=(nb.antall||0)+ut.length;render();handling("bilder",{n:ut.length})});
+    return}
   render();lagre();
 });
 document.addEventListener("change",function(e){
@@ -3329,6 +3518,10 @@ async function dagsside(sted, nøk, initFn, etter) {
       return;
     }
     if (t.type === "lagre") return;
+    if (t.type === "bilder") {
+      await hentNyeBilder(wv);
+      return;
+    }
     if (t.type === "tilbake") {
       await wv.loadHTML(bygg(t.y));
       return;
@@ -3386,7 +3579,7 @@ async function dagsside(sted, nøk, initFn, etter) {
     return false;
   };
   await wv.loadHTML(bygg(0));
-  await wv.present(true);
+  await presenterVV(wv);
   // siste ventende lagring
   await tøm();
 }
@@ -3481,7 +3674,7 @@ const bildeFilterUtenFør = b => !b.pf;
 
 const TEGNE_CSS = `
 body.tg{background:#000;color:#fff;margin:0;-webkit-user-select:none;user-select:none}
-.tg .bar{position:sticky;top:0;z-index:5;background:#1c1c1ee6;backdrop-filter:blur(10px);padding:8px 8px calc(8px) 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tg .bar{position:relative;z-index:5;background:#1c1c1e;padding:104px 10px 10px 10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .tg .kn{padding:7px 12px;border-radius:12px;background:#3a3a3c;font-size:15px}
 .tg .kn.på{background:#0a84ff}
 .tg .f{width:30px;height:30px;border-radius:50%;border:3px solid #3a3a3c}
@@ -3572,7 +3765,7 @@ async function tegneBilde(sted, nøk, id, ordreId) {
     return false;
   };
   await wv.loadHTML(byggTegneHtml({ img, strokes: Array.isArray(e.t) ? e.t : [] }));
-  await wv.present(true);
+  await presenterVV(wv);
   if (sist === null) return false;
   const bilde = Image.fromData(fm.read(orig));
   const ut = sist.length ? tegnPåBilde(bilde, sist) : bilde;
@@ -3875,7 +4068,7 @@ async function søkSide(innst) {
     return false;
   };
   await wv.loadHTML(bygg(0));
-  await wv.present(true);
+  await presenterVV(wv);
   await tøm();
 }
 
@@ -4034,11 +4227,12 @@ function byggOrdreHtml(D, y) {
 ${OVERSIKT_CSS}
 ${DAGSIDE_CSS}
 ${ORDRE_CSS}
-</style></head><body class="ds od"><div id="app"></div><div id="ark"></div>
+</style></head><body class="ds od"><div id="app"></div><div id="ark"></div>${BILDE_HTML}
 <script>
+${BILDE_JS}
 var D = ${data};
 var Y0 = ${Math.max(0, Math.round(y || 0))};
-var O = null, F = D.f || "aktive", Q = D.q || "", bOpen = (D.bild === undefined || D.bild === null || D.bild < 0) ? null : D.bild, slettKlar = "", tim = null, nb = false;
+var O = null, F = D.f || "aktive", Q = D.q || "", bOpen = (D.bild === undefined || D.bild === null || D.bild < 0) ? null : D.bild, slettKlar = "", tim = null, nb = false, nbAnt = 0;
 var STATUS = D.status;
 function esc(t){return String(t==null?"":t).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
 function nav(type,obj){var u="tidpaasted://"+type+"?d="+encodeURIComponent(JSON.stringify(obj||{}))+"&y="+Math.round(window.scrollY)+"&t="+Date.now();(window.__nav||function(x){location.href=x})(u)}
@@ -4102,7 +4296,7 @@ function tegnOrdre(){
 function tegnArk(){
   var a=document.getElementById("ark"),h="";
   if(nb){
-    h='<div class="ark"><h2><span>Nytt bilde</span><span style="color:var(--acc)" data-lukk="1">Lukk</span></h2><div class="knapp2" data-kam="kamera">Ta bilde</div><div class="knapp2" data-kam="bibliotek">Velg fra bibliotek</div></div>';
+    h='<div class="ark"><h2><span>Nytt bilde</span><span style="color:var(--acc)" data-lukk="1">Lukk</span></h2>'+(nbAnt?'<div class="lite" style="text-align:center;margin:4px 0 8px">'+nbAnt+' lagt til. Ta flere, eller trykk Lukk.</div>':'')+'<div class="knapp2" data-kam="kamera">Ta bilde</div><div class="knapp2" data-kam="bibliotek">Velg fra bibliotek</div><div class="lite" data-kamn="kamera" style="text-align:center;margin-top:10px;text-decoration:underline">Virker ikke kameraet? Bruk Scriptable-kameraet</div></div>';
   } else if(bOpen!==null&&O&&O.bilder[bOpen]){
     var b=O.bilder[bOpen];
     h='<div class="ark"><h2><span>Bilde</span><span style="color:var(--acc)" data-lukk="1">Ferdig</span></h2><div class="stor" style="background-image:'+(D.thumbs[b.id]?"url('"+D.thumbs[b.id]+"')":"none")+'"></div>';
@@ -4129,7 +4323,7 @@ document.addEventListener("input",function(e){
   else if(t.dataset&&t.dataset.nt!==undefined){O.notater[+t.dataset.nt].t=t.value;lagre()}
 });
 document.addEventListener("click",function(e){
-  var t=e.target.closest("[data-f],[data-ny],[data-o],[data-tilbake],[data-k],[data-s],[data-start],[data-bi],[data-nytt],[data-nd],[data-nn],[data-slett],[data-lukk],[data-kam],[data-vis],[data-tegn],[data-bd]");if(!t)return;var d=t.dataset;
+  var t=e.target.closest("[data-f],[data-ny],[data-o],[data-tilbake],[data-k],[data-s],[data-start],[data-bi],[data-nytt],[data-nd],[data-nn],[data-slett],[data-lukk],[data-kam],[data-kamn],[data-vis],[data-tegn],[data-bd]");if(!t)return;var d=t.dataset;
   if(d.f){F=d.f;tegnListe()}
   else if(d.ny!==undefined){handling("ny")}
   else if(d.o){handling("apne",{id:d.o})}
@@ -4138,12 +4332,15 @@ document.addEventListener("click",function(e){
   else if(d.s){O.status=d.s;lagre();tegnOrdre()}
   else if(d.start!==undefined){handling("start")}
   else if(d.bi!==undefined){bOpen=+d.bi;slettKlar="";tegnArk()}
-  else if(d.nytt!==undefined){nb=true;tegnArk()}
+  else if(d.nytt!==undefined){nb=true;nbAnt=0;tegnArk()}
   else if(d.nn!==undefined){O.notater.push({id:"n"+Date.now().toString(36),t:"",ts:Date.now()});tegnOrdre();var ta=document.querySelectorAll("[data-nt]");if(ta.length)ta[ta.length-1].focus()}
   else if(d.nd!==undefined){var i=+d.nd;if(slettKlar==="n"+i){O.notater.splice(i,1);slettKlar="";lagre()}else slettKlar="n"+i;tegnOrdre()}
   else if(d.slett!==undefined){if(slettKlar==="o")handling("slett");else{slettKlar="o";tegnOrdre()}}
   else if(d.lukk!==undefined){nb=false;bOpen=null;slettKlar="";tegnArk();if(O)tegnOrdre()}
-  else if(d.kam){nb=false;handling("bilde",{kilde:d.kam})}
+  else if(d.kamn){nb=false;handling("bilde",{kilde:d.kamn})}
+  else if(d.kam){velgBilder(d.kam==="bibliotek"?"bibl":"kamera",function(ut){
+    ut.forEach(function(o){D.thumbs[o.id]="data:image/jpeg;base64,"+o.tum;O.bilder.push({id:o.id,k:"",r:0})});
+    nbAnt+=ut.length;tegnOrdre();tegnArk();handling("bilder",{n:ut.length})})}
   else if(d.vis!==undefined&&bOpen!==null){handling("stor",{id:O.bilder[bOpen].id})}
   else if(d.tegn!==undefined&&bOpen!==null){handling("tegn",{id:O.bilder[bOpen].id,i:bOpen})}
   else if(d.bd!==undefined&&bOpen!==null){if(slettKlar==="b"){O.bilder.splice(bOpen,1);bOpen=null;slettKlar="";lagre();tegnArk();tegnOrdre()}else{slettKlar="b";tegnArk()}}
@@ -4178,6 +4375,10 @@ async function ordreSide(innst) {
     if (o.o && o.o.id) ordreOppdater(o.o);
     const id = o.o && o.o.id;
     if (t.type === "lagre") return;
+    if (t.type === "bilder") {
+      await hentNyeBilder(wv);
+      return;
+    }
     if (t.type === "ny") {
       åpen = nyOrdreObj(innst).id;
       bild = null;
@@ -4256,7 +4457,7 @@ async function ordreSide(innst) {
     return false;
   };
   await last(0);
-  await wv.present(true);
+  await presenterVV(wv);
   await tøm();
   // ordre med status «igangsatt» uten prosjekt får prosjekt
 }
@@ -4524,7 +4725,7 @@ async function åpneLåst(innst, e, snap) {
 }
 
 async function låstDialog(e) {
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Perioden er låst";
   a.message = `${e.sted} ${kortDato(e.fra)}–${kortDato(e.til)} ble sendt ${låsDato(e)} (versjon ${e.versjon}). Åpne den låste versjonen, eller lås opp for å endre.`;
   a.addAction("Åpne låst versjon");
@@ -4534,7 +4735,7 @@ async function låstDialog(e) {
   return v === 0 ? "åpne" : v === 1 ? "opp" : "avbryt";
 }
 async function bekreftLåsOpp(e) {
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Låse opp perioden?";
   a.message = "Den innsendte versjonen beholdes i historikken. Når du har rettet feilen og sendt på nytt, låses perioden igjen som en ny versjon.";
   a.addAction("Lås opp");
@@ -4548,14 +4749,14 @@ async function bekreftLåsOpp(e) {
 async function låstePerioderMeny(innst) {
   for (;;) {
     const l = alleLåsOppføringer();
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Innsendte perioder";
     a.message = l.length ? "🔒 = låst. 🔓 = åpnet for endring (den innsendte versjonen kan fortsatt vises)." : "Ingen innsendte perioder er lagret ennå.";
     l.forEach(e => a.addAction(`${e.låst ? "🔒" : "🔓"} ${e.sted} · ${kortDato(e.fra)}–${kortDato(e.til)} · sendt ${låsDato(e)}`));
     const v = await sheetMedAvbryt(a, l.length, "Lukk");
     if (v < 0) return;
     const e = l[v];
-    const b = new Alert();
+    const b = new GAlert();
     b.title = `${e.sted} ${kortDato(e.fra)}–${kortDato(e.til)}`;
     b.message = `Versjon ${e.versjon}, sendt ${låsDato(e)}${e.sum && e.sum.timer !== null ? " · " + tidMs(e.sum.timer) : ""}${e.låst ? "" : "\nÅpnet for endring."}`;
     const valg = [["Åpne (som sendt)", () => åpneLåst(innst, e)]];
@@ -4614,13 +4815,13 @@ async function gjenopprettAuto() {
     await melding("Ingen automatiske kopier", "Det finnes ingen kopier ennå. De lages automatisk når du åpner scriptet.");
     return;
   }
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Gjenopprett fra automatisk kopi";
   a.message = "Velg dato. Filene i kopien erstatter dagens filer.";
   dager.forEach(d => a.addAction(`${kortDato(d)} (${fm.listContents(fm.joinPath(BACKUPROT(), d)).filter(f => /\.json$/.test(f)).length} filer)`));
   const v = await sheetMedAvbryt(a, dager.length, "Avbryt");
   if (v < 0) return;
-  const b = new Alert();
+  const b = new GAlert();
   b.title = "Gjenopprette?";
   b.message = `Logg, låste perioder, registreringer, notater og stedsnavn settes tilbake til ${kortDato(dager[v])}. Dagens versjon forsvinner.`;
   b.addDestructiveAction("Gjenopprett");
@@ -4730,7 +4931,7 @@ function finnAvvik(dager, sted, per) {
 async function sjekkAvvik(dager, sted, per) {
   const l = finnAvvik(dager, sted, per);
   if (!l.length) return true;
-  const a = new Alert();
+  const a = new GAlert();
   a.title = `Avvik funnet (${l.length})`;
   a.message = l.slice(0, 10).map(x => "• " + x).join("\n") + (l.length > 10 ? `\n… og ${l.length - 10} til` : "") + "\n\nRett det først, eller fortsett hvis alt stemmer.";
   a.addAction("Fortsett likevel");
@@ -5037,7 +5238,7 @@ async function synkPrivat(innst) {
 }
 async function gjenopprettFraPrivat(innst) {
   if (!innst.synk || !innst.synk.privatRepo || !Keychain.contains(GH_TOKEN)) return melding("Ikke satt opp", "Legg inn privat repo og token under Synk med GitHub.");
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Gjenopprette fra privat repo?";
   a.message = "Datafilene (logg, låste perioder, registreringer, notater, stedsnavn) hentes fra det private repoet og erstatter filene på telefonen.";
   a.addDestructiveAction("Gjenopprett");
@@ -5195,7 +5396,7 @@ async function forslagMeny(innst) {
       await melding("Ingen forslag", "Det er ingen ubehandlede forslag fra sjefen.");
       return;
     }
-    const a = new Alert();
+    const a = new GAlert();
     a.title = `Forslag fra sjef (${l.length})`;
     a.message = "Trykk på et forslag for å godkjenne eller avslå. Timene dine endres først når du godkjenner.";
     l.forEach(f => a.addAction(forslagTekst(f)));
@@ -5207,7 +5408,7 @@ async function forslagMeny(innst) {
       continue;
     }
     const f = l[v];
-    const b = new Alert();
+    const b = new GAlert();
     b.title = forslagTekst(f);
     b.message = `Fra ${f.av || "sjef"}${f.tid ? " " + dmy(new Date(f.tid)) : ""}${f.kommentar ? "\n\n«" + f.kommentar + "»" : ""}`;
     b.addAction("Godkjenn");
@@ -5224,7 +5425,7 @@ async function synkInnstillinger(innst) {
   for (;;) {
     const s = innst.synk || {};
     const sd = lastSynk();
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Synk med GitHub";
     a.message =
       `${s.aktiv ? "På" : "Av"} · ${s.eier && s.repo ? s.eier + "/" + s.repo : "ikke satt opp"}${s.privatRepo ? "\nPrivat kopi: " + s.privatRepo : ""}` +
@@ -5238,7 +5439,7 @@ async function synkInnstillinger(innst) {
     const v = await sheetMedAvbryt(a, 5, "Tilbake");
     if (v < 0) return;
     if (v === 0) {
-      const b = new Alert();
+      const b = new GAlert();
       b.title = "Repo og token";
       b.message = "Delt repo = prosjektdata som sjefen også bruker. Privat repo = din egen sikkerhetskopi (valgfritt). Tokenet trenger lese og skrive til innhold i repoene.";
       b.addTextField("GitHub-bruker eller organisasjon", s.eier || "");
@@ -5418,7 +5619,7 @@ async function sheetMedAvbryt(a, antall, tekst) {
 }
 
 async function melding(tittel, tekst) {
-  const a = new Alert();
+  const a = new GAlert();
   a.title = tittel;
   a.message = tekst || "";
   a.addAction("OK");
@@ -5481,7 +5682,7 @@ async function velgPeriode() {
   valg.push({ t: "Feilsøking (logg fra forrige gang)", f: "feil" });
   let v;
   for (;;) {
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Hvilken periode?";
     valg.forEach(x => a.addAction(x.t));
     v = await sheetMedAvbryt(a, valg.length, "Avbryt");
@@ -5504,7 +5705,7 @@ async function velgPeriode() {
 }
 
 async function velgJobb(innst, klynger) {
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Hvilket sted skal jeg sjekke?";
   innst.steder.forEach(s => a.addAction(s.navn));
   a.addAction("Velg nytt sted på kart");
@@ -5513,7 +5714,7 @@ async function velgJobb(innst, klynger) {
   if (i < innst.steder.length) return innst.steder[i];
   const loc = await velgPåKart(klynger, "arbeidsstedet", RADIUS_JOBB);
   if (!loc) return null;
-  const nm = new Alert();
+  const nm = new GAlert();
   nm.title = "Navn på stedet";
   nm.message = "Brukes i timelisten";
   nm.addTextField("f.eks. Jobb", "");
@@ -5537,7 +5738,7 @@ async function velgHjem(innst, klynger) {
 }
 
 async function redigerPersonalia(innst) {
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Navn, sats og timer";
   a.message = "Timer i måneden og lunsj kan også endres i regnearket.";
   a.addTextField("Ansatt", innst.ansatt);
@@ -5561,7 +5762,7 @@ async function redigerPersonalia(innst) {
 async function feilsøking(innst) {
   const logg2 = fm.joinPath(NOTATDIR(), "debug.txt");
   for (;;) {
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Feilsøking";
     a.message = `Fast mappe:\n${fastMappe(innst)}\n\nData (notater, bilder, logg):\n${NOTATDIR()}`;
     a.addAction("Åpne feillogg");
@@ -5585,7 +5786,7 @@ async function feilsøking(innst) {
 // Innstillinger som en enkel meny (ikke ett stort skjema), så alle valg er lette å treffe
 async function redigerInnstillinger(innst, klynger) {
   for (;;) {
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Innstillinger";
     a.addAction("Navn, sats og timer …");
     a.addAction("Velg hjem på nytt");
@@ -5614,6 +5815,7 @@ async function redigerInnstillinger(innst, klynger) {
     else if (v === 5) await feilsøking(innst);
     else if (v === 6) {
       innst.enkelVisning = !innst.enkelVisning;
+      GRAFISK_DIALOG = !innst.enkelVisning;
       lagreInnst(innst);
     } else if (v === 7) {
       innst.kartIPdf = innst.kartIPdf === false;
@@ -5682,7 +5884,7 @@ async function stillSpørsmål(rå, svar, innst, jobbNavn) {
         const st = h.steder.length ? ` Du var ved ${await stederTekst(h.steder)}.` : "";
         tekst = `Du forlot ${jobbNavn} ${hm(h.fra)} og var tilbake ${hm(h.til)} (${tidMs(h.til - h.fra)}).${st}\n\nSkal tiden utenfor regnes som arbeidstid?`;
       }
-      a = new Alert();
+      a = new GAlert();
       a.title = dag;
       a.message = tekst;
       a.addAction("Ja, regn med");
@@ -5717,14 +5919,14 @@ async function velgKlokke(start) {
 
 async function velgLunsj(nå) {
   const valg = [0, 15, 30, 45, 60, 90];
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Hvor lenge var lunsjen?";
   valg.forEach(m => a.addAction(m === 0 ? "Ingen lunsj" : `${m} min`));
   a.addAction("Annet …");
   const i = await sheetMedAvbryt(a, valg.length + 1, "Lukk");
   if (i < 0) return null;
   if (i < valg.length) return valg[i];
-  const b = new Alert();
+  const b = new GAlert();
   b.title = "Lunsj i minutter";
   b.addTextField("minutter", String(nå));
   b.addAction("OK");
@@ -5738,7 +5940,7 @@ async function redigerDag(d, manuell, kb) {
   const m = (manuell[d.nøkkel] = manuell[d.nøkkel] || {});
   const første = d.rader[0];
   const siste = d.rader[d.rader.length - 1];
-  const a = new Alert();
+  const a = new GAlert();
   a.title = `${UKEDAG[d.dato.getDay()]} ${dmy(d.dato)}`;
   a.message = `Faktisk: ${hm(første.innEksakt)}–${hmUt(siste.utEksakt, d.dato)}\nRegistrert: ${hm(første.inn)}–${hmUt(siste.ut, d.dato)}, lunsj ${d.lunsjMin} min\nTimer: ${tidMs(d.timerMs)}${d.notat ? "\n" + d.notat : ""}`;
   const valg = [];
@@ -5811,7 +6013,7 @@ const på = x => (x !== false ? "på" : "av");
 
 async function filInnstillinger(innst) {
   for (;;) {
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Filer og mapper";
     a.message = `Fast mappe: ${mappeNavn(innst)}\nDatafil: ${innst.datafil}\nRapporter lagres i «Rapporter». Notater, bilder og logg ligger i «Data». Endring av mappe gjelder neste gang du åpner scriptet.`;
     a.addAction("Endre bokmerke og filnavn");
@@ -5822,7 +6024,7 @@ async function filInnstillinger(innst) {
     const v = await sheetMedAvbryt(a, 5, "Ferdig");
     if (v < 0) return;
     if (v === 0) {
-      const t = new Alert();
+      const t = new GAlert();
       t.title = "Bokmerke og filnavn";
       t.message = "Bokmerkenavnet må være likt som i Scriptable (Innstillinger → File Bookmarks). La det stå tomt for å bruke Scriptable-mappen.";
       t.addTextField("Bokmerke", innst.bokmerke || "");
@@ -5857,7 +6059,7 @@ async function avklarMappe(innst) {
   try {
     if (typeof fm.allFileBookmarks === "function") alle = "\n\nBokmerker i Scriptable: " + (fm.allFileBookmarks().map(b => b.name).join(", ") || "ingen");
   } catch (e) {}
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Fant ikke bokmerket";
   a.message = `Jeg leter etter bokmerket «${innst.bokmerke}» i Scriptable (navnet må være helt likt).${alle}\n\nDu kan velge mappen nå, så brukes den denne gangen (velg iCloud Drive → Tromsø Møbelstopp).`;
   a.addAction("Velg mappe nå");
@@ -5900,7 +6102,7 @@ async function velgDatafil(innst) {
     try {
       innhold = fm.listContents(fastMappe(innst)).slice(0, 8).join(", ");
     } catch (e) {}
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Fant ikke datafila";
     a.message = `Leter etter «${innst.datafil}»: ${mappeNavn(innst)}.\n\nLag bokmerket i Scriptable (tannhjul → File Bookmarks), eller velg en fil nå. Navnet må skrives helt likt.\n\nI mappen ligger: ${innhold || "(ingenting funnet)"}`;
     a.addAction("Velg fil");
@@ -5944,7 +6146,7 @@ async function lagreFil(b64, filnavn, innst) {
     if (!fm.fileExists(mappe)) fm.createDirectory(mappe, true);
     fm.write(fm.joinPath(mappe, navn), data);
     const iCloud = /Mobile Documents|CloudDocs|iCloud/i.test(mappe);
-    const b = new Alert();
+    const b = new GAlert();
     b.title = "Lagret";
     b.message = `${navn}\n\nLagret i:\n${mappe}${iCloud ? "" : "\n\nOBS: Dette er en lokal mappe på telefonen, ikke iCloud Drive. Bruk «Lagre i Filer …» for å velge iCloud Drive → Tromsø Møbelstopp, eller opprett bokmerket «" + (innst.bokmerke || "Tromsø Møbelstopp") + "» i Scriptable (Innstillinger → File Bookmarks)."}`;
     b.addAction("OK");
@@ -5959,7 +6161,7 @@ async function lagreFil(b64, filnavn, innst) {
     return true;
   };
   if (!vis) return fast ? await tilFast() : await tilFiler();
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Lagre rapporten?";
   a.message = navn;
   const valg = [];
@@ -5984,7 +6186,7 @@ async function sjekkDatamappe(innst) {
     let bok = !!MAPPE_OVERRIDE;
     try { bok = bok || !!bokmerkeNavn(innst); } catch (e) {}
     if (!bok && innst.bokmerke) {
-      const a = new Alert();
+      const a = new GAlert();
       a.title = "Bruker reservemappen";
       a.message = `Fant ikke bokmerket «${innst.bokmerke.trim()}». Data (logg, registrering, notater) lagres nå lokalt i Scriptable-mappen og ikke i iCloud-mappen din.\n\nOppretter du bokmerket med nøyaktig samme navn som mappen, lagres alt på riktig sted.`;
       a.addAction("OK");
@@ -5994,7 +6196,7 @@ async function sjekkDatamappe(innst) {
     if (bok && lokal !== aktiv && fm.fileExists(lokal)) {
       const filer = fm.listContents(lokal).filter(f => /\.(json|jpg|txt)$/.test(f) && f !== "debug.txt" && !fm.fileExists(fm.joinPath(aktiv, f)));
       if (filer.length) {
-        const a = new Alert();
+        const a = new GAlert();
         a.title = "Data i reservemappen";
         a.message = `Fant ${filer.length} fil(er) i den lokale mappen som ikke finnes i fast mappe (f.eks. ${filer.slice(0, 3).join(", ")}). Vil du kopiere dem over?`;
         a.addAction("Kopier over");
@@ -6015,6 +6217,7 @@ async function main() {
   TESTMODUS = !argv0.handling && Keychain.contains(TESTFLAGG) && Keychain.get(TESTFLAGG) === "1";
   const T0 = Date.now();
   const innst = lastInnst();
+  GRAFISK_DIALOG = !innst.enkelVisning;
   if (!(await avklarMappe(innst))) return;
   await settDatamappe(innst);
   dbg("=== ny kjøring ===");
@@ -6040,7 +6243,7 @@ async function main() {
 
 async function byttTestmodus(innst) {
   const på = !TESTMODUS;
-  const a = new Alert();
+  const a = new GAlert();
   a.title = på ? "Slå på testmodus?" : "Slå av testmodus?";
   a.message = på
     ? "Du får egne data i «Data_TEST» og egne innstillinger, fylt med en kopi av dine data første gang. De ekte dataene røres ikke. Snarveier bruker fortsatt de ekte dataene."
@@ -6057,7 +6260,7 @@ async function byttTestmodus(innst) {
 }
 async function nullstillTest(innst) {
   if (!TESTMODUS) return;
-  const a = new Alert();
+  const a = new GAlert();
   a.title = "Nullstille testdata?";
   a.message = "Testmappen og testinnstillingene slettes og fylles på nytt med en ny kopi av dine ekte data. De ekte dataene røres ikke.";
   a.addDestructiveAction("Nullstill");
@@ -6079,19 +6282,21 @@ async function nullstillTest(innst) {
 // Startvalg: uten tidslinje (forsiden) eller med tidslinje (importer, periode, oversikt)
 async function hovedløkke(innst) {
   for (;;) {
-    const a = new Alert();
+    const a = new GAlert();
     a.title = "Timeregistrering";
     a.message = (TESTMODUS ? "🧪 TESTMODUS – ekte data er ikke berørt\n\n" : "") + "Hvordan vil du starte?" + (påminnelseTekst(innst) ? "\n\n" + påminnelseTekst(innst) : "") + (synkAktiv(innst) && ventendeForslag().length ? `\n\n📝 ${ventendeForslag().length} forslag fra sjef venter på godkjenning.` : "");
+    // Alt unntatt denne oppstartsmenyen vises grafisk: valget kjøres i en åpen side, og forsiden vises når det er ferdig
+    const vert = fn => (innst.enkelVisning ? fn() : medVert(innst, fn));
     const valg = [
       ["Start uten tidslinje", async () => (await forsideVis(innst), true)],
-      ["Rapporter uten tidslinje", async () => (await tidslinjeØkt(innst, null, true), true)],
-      ["Velg tidslinje", async () => (await tidslinjeØkt(innst), true)],
+      ["Rapporter uten tidslinje", async () => (await vert(() => tidslinjeØkt(innst, null, true)), true)],
+      ["Velg tidslinje", async () => (await vert(() => tidslinjeØkt(innst)), true)],
     ];
     const antLås = alleLåsOppføringer().length;
-    if (antLås) valg.push([`Innsendte perioder (${antLås})`, async () => (await låstePerioderMeny(innst), false)]);
-    if (synkAktiv(innst) && ventendeForslag().length) valg.push([`Forslag fra sjef (${ventendeForslag().length})`, async () => (await forslagMeny(innst), false)]);
+    if (antLås) valg.push([`Innsendte perioder (${antLås})`, async () => (await vert(() => låstePerioderMeny(innst)), !innst.enkelVisning)]);
+    if (synkAktiv(innst) && ventendeForslag().length) valg.push([`Forslag fra sjef (${ventendeForslag().length})`, async () => (await vert(() => forslagMeny(innst)), !innst.enkelVisning)]);
     if (påminnelseTekst(innst)) valg.push(["Har ikke jobbet denne perioden – skjul varsel", async () => (await hoppOverPåminnelse(innst), false)]);
-    valg.push(["Innstillinger", async () => (await redigerInnstillinger(innst, null), false)]);
+    valg.push(["Innstillinger", async () => (await vert(() => redigerInnstillinger(innst, null)), !innst.enkelVisning)]);
     valg.push([`Testmodus: ${TESTMODUS ? "PÅ – slå av" : "av – slå på"}`, async () => (await byttTestmodus(innst), false)]);
     if (TESTMODUS) valg.push(["Nullstill testdata …", async () => (await nullstillTest(innst), false)]);
     valg.forEach(x => a.addAction(x[0]));
@@ -6102,7 +6307,29 @@ async function hovedløkke(innst) {
 }
 
 // Forsiden uten tidslinje: grafisk side (eller enkle menyer hvis valgt i innstillinger)
-async function forsideVis(innst) {
+const VENTE_HTML = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light dark}body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font:17px -apple-system,system-ui,sans-serif;background:Canvas;color:GrayText}</style></head><body>Et øyeblikk …</body></html>`;
+// Kjører et valg i en åpen side slik at dialogene blir grafiske. Når valget er ferdig vises forsiden i samme side.
+async function medVert(innst, fn) {
+  const wv = new WebView();
+  await wv.loadHTML(VENTE_HTML);
+  const vis = presenterVV(wv);
+  await pause(250);
+  try {
+    await fn();
+  } catch (e) {
+    dbg("feil i valg: " + (e && e.message ? e.message : e));
+    try {
+      await melding("Noe gikk galt", String(e && e.message ? e.message : e));
+    } catch (e2) {}
+  }
+  try {
+    await forsideVis(innst, wv);
+  } catch (e) {
+    dbg("forside feilet: " + (e && e.message ? e.message : e));
+  }
+  await vis;
+}
+async function forsideVis(innst, wvIn) {
   const sted0 = await finnSted(innst, null);
   if (!sted0) return;
   if (innst.enkelVisning) {
@@ -6133,13 +6360,14 @@ async function forsideVis(innst) {
   await grafiskSide(
     y => byggForsideHtml(Object.assign(forsideData(st(), innst), { y })),
     kjør,
-    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, innst.enkelVisning, lastSynk().behandlet, lastSynk().notater.length])
+    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, innst.enkelVisning, lastSynk().behandlet, lastSynk().notater.length]),
+    wvIn
   );
 }
 
 // Generisk grafisk side (WebView). Trykk legges i kø og dialogene startes fra en timer, med Avbryt i alle dialoger.
-async function grafiskSide(lag, kjør, tilstand) {
-  const wv = new WebView();
+async function grafiskSide(lag, kjør, tilstand, wvIn) {
+  const wv = wvIn || new WebView();
   let sistTrykk = 0;
   const håndter = async (type, nøkkel, y) => {
     const før = tilstand();
@@ -6193,7 +6421,7 @@ async function grafiskSide(lag, kjør, tilstand) {
     return false;
   };
   await wv.loadHTML(lag(0));
-  await wv.present(true);
+  if (!wvIn) await presenterVV(wv);
 }
 
 // Tidslinje: velg fil, periode og sted, så oversikten med dager og rapporter
@@ -6224,7 +6452,7 @@ async function godkjennTidslinje(rå, jobb) {
       settReg(jobb.navn, x.d.nøkkel, { start: "", slutt: "", lunsj: r.lunsj, linjer: r.linjer, tl: { t: x.sig, v, man: { start: r.start, slutt: r.slutt } } });
     } else settReg(jobb.navn, x.d.nøkkel, { start: r.start, slutt: r.slutt, lunsj: r.lunsj, linjer: r.linjer, tl: { t: x.sig, v } });
   };
-  const a = new Alert();
+  const a = new GAlert();
   a.title = `Tidslinjen avviker fra stemplingene dine (${sett.length})`;
   a.message = sett.slice(0, 8).map(x => "• " + x.tekst).join("\n") + (sett.length > 8 ? `\n… og ${sett.length - 8} til` : "") + "\n\nDine egne tider brukes inntil du bestemmer noe annet.";
   a.addAction("Behold mine stemplinger (anbefalt)");
@@ -6236,7 +6464,7 @@ async function godkjennTidslinje(rå, jobb) {
   else if (v === 2) sett.forEach(x => lagre(x, "bruk"));
   else if (v === 1) {
     for (const x of sett) {
-      const b = new Alert();
+      const b = new GAlert();
       b.title = `${UKEDAG[x.d.dato.getDay()]} ${dm(x.d.dato)}`;
       b.message = `Du stemplet ${x.reg.start || "–"}–${x.reg.slutt || "–"}\nTidslinjen viser ${x.sig}`;
       b.addAction("Behold mine tider");
@@ -6451,7 +6679,7 @@ async function tidslinjeØkt(innst0, lås = null, utenTl = false) {
         if (lås) await melding("Låst opp", "Åpne perioden på nytt via «Velg tidslinje» for å endre den. Denne visningen er fortsatt skrivebeskyttet.");
       }
     } else {
-      const a = new Alert();
+      const a = new GAlert();
       a.title = "Låse perioden?";
       a.message = "Timer og tider fryses slik de er nå. Du kan låse opp senere.";
       a.addAction("Lås");
@@ -6505,7 +6733,7 @@ async function tidslinjeØkt(innst0, lås = null, utenTl = false) {
       const rd = rå.find(x => x.nøkkel === nøk);
       if (!d || !rd) return;
       if (erLåst()) {
-        const la = new Alert();
+        const la = new GAlert();
         la.title = `${UKEDAG[d.dato.getDay()]} ${dm(d.dato)} · ${tidMs(d.timerMs)}`;
         la.message = "🔒 Perioden er låst. Kun visning.";
         la.addAction("Vis rute på kart");
@@ -6600,7 +6828,7 @@ async function tidslinjeØkt(innst0, lås = null, utenTl = false) {
           if (await lagreFil(byggTimelisteXlsx(dager, ctx()), filnavn("xlsx"), innst)) await spørSendt(jobb.navn, per, "xlsx", lås ? null : låsNå);
         }
       } else if (type === "rapport") {
-        const v = new Alert();
+        const v = new GAlert();
         v.title = "Dagsrapport";
         v.addAction("Til arbeidsgiver");
         v.addAction("Privat (med automatiske notater)");
@@ -6641,7 +6869,7 @@ async function tidslinjeØkt(innst0, lås = null, utenTl = false) {
           }
         }
       } else if (type === "stempel") {
-        const a = new Alert();
+        const a = new GAlert();
         a.title = "Stemple";
         a.addAction("Stemple inn …");
         a.addAction("Stemple ut …");
@@ -6669,7 +6897,7 @@ async function tidslinjeØkt(innst0, lås = null, utenTl = false) {
   const dagerMeny = async () => {
     for (;;) {
       beregn();
-      const a = new Alert();
+      const a = new GAlert();
       a.title = "Dager";
       a.message = "Velg en dag for å endre tider, se rute, eller legge til notat og bilder.";
       dager.forEach(d => {
@@ -6687,12 +6915,12 @@ async function tidslinjeØkt(innst0, lås = null, utenTl = false) {
     const w = new WebView();
     w.shouldAllowRequest = r => String(r.url).indexOf("tidpaasted://") !== 0;
     await w.loadHTML(lagHtml(0, true));
-    await w.present(true);
+    await presenterVV(w);
   };
   const enkelMeny = async () => {
     for (;;) {
       beregn();
-      const a = new Alert();
+      const a = new GAlert();
       a.title = `${TESTMODUS ? "🧪 " : ""}${jobb.navn}: ${tidMs(S.timer)}`;
       a.message = `${dm(per.fra)} – ${dmy(sisteDag)} · ${dager.filter(d => !d.hopp).length} dager${innst.sats ? " · " + kr(S.sum) : ""}${alleBesøk.length ? "\nData t.o.m. " + dmy(alleBesøk[alleBesøk.length - 1].end) : "\nUten tidslinje"}${sammenlignTekst(jobb.navn, nf.fra, S, dager) ? "\n" + sammenlignTekst(jobb.navn, nf.fra, S, dager) : ""}`;
       const valg = [
