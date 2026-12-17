@@ -1513,13 +1513,22 @@ async function settDatamappe(innst) {
       fm.writeString(merke, "flyttet til " + ny);
     }
     DATAMAPPE = ny;
-    for (const f0 of fm.listContents(ny)) {
-      const f = /^\..*\.icloud$/.test(f0) ? f0.slice(1, -7) : f0; // plassholder for fil som ikke er lastet ned
-      const sti = fm.joinPath(ny, f);
+    // Bare plassholdere (.navn.icloud) trenger nedlasting. Å sjekke hver eneste bildefil gjorde oppstarten treg.
+    const plass = fm.listContents(ny).filter(f0 => /^\..*\.icloud$/.test(f0)).map(f0 => f0.slice(1, -7));
+    for (const f of plass.filter(x => /\.json$/.test(x))) {
       try {
-        if (fm.isFileStoredIniCloud(sti) && !fm.isFileDownloaded(sti)) await fm.downloadFileFromiCloud(sti);
+        await fm.downloadFileFromiCloud(fm.joinPath(ny, f));
       } catch (e) {}
     }
+    const bilder = plass.filter(x => !/\.json$/.test(x));
+    if (bilder.length)
+      (async () => {
+        for (const f of bilder) {
+          try {
+            await fm.downloadFileFromiCloud(fm.joinPath(ny, f));
+          } catch (e) {}
+        }
+      })();
   } catch (e) {
     DATAMAPPE = null; // faller tilbake til lokal mappe
   }
@@ -4146,6 +4155,7 @@ if(Y0)window.scrollTo(0,Y0);
 }
 
 async function ordreSide(innst) {
+  await ventSynk();
   const wv = new WebView();
   let åpen = null;
   let bild = null;
@@ -4576,6 +4586,10 @@ function autoBackup() {
     for (const f of BACKUPFILER) {
       const kilde = fm.joinPath(mappe, f);
       if (!fm.fileExists(kilde)) continue;
+      try {
+        const m0 = fm.joinPath(mål, f);
+        if (typeof fm.fileSize === "function" && fm.fileExists(m0) && fm.fileSize(m0) === fm.fileSize(kilde)) continue;
+      } catch (e) {}
       const tekst = fm.readString(kilde);
       if (!tekst || tekst.length < 2) continue;
       const m = fm.joinPath(mål, f);
@@ -5053,9 +5067,29 @@ async function gjenopprettFraPrivat(innst) {
 }
 
 // ---- Hovedsynk ----
+let SYNKLØFTE = null;
+// Sider som endrer synkede data venter til en pågående bakgrunnssynk er ferdig
+async function ventSynk() {
+  if (SYNKLØFTE) {
+    try {
+      await SYNKLØFTE;
+    } catch (e) {}
+  }
+}
 async function synkNå(innst) {
   if (!synkAktiv(innst)) return false;
+  await ventSynk();
+  const løfte = synkNåInn(innst);
+  SYNKLØFTE = løfte;
+  try {
+    return await løfte;
+  } finally {
+    if (SYNKLØFTE === løfte) SYNKLØFTE = null;
+  }
+}
+async function synkNåInn(innst) {
   const sd = lastSynk();
+  synkSkitten = false; // endringer mens synken pågår setter den på nytt og tas med neste gang
   try {
     await hentFraSjef(innst);
     const d = byggDelt(innst);
@@ -5071,10 +5105,10 @@ async function synkNå(innst) {
     await synkPrivat(innst);
     sd.sist = new Date().toISOString();
     sd.feil = null;
-    synkSkitten = false;
     lagreSynkData();
     return true;
   } catch (e) {
+    synkSkitten = true;
     sd.feil = String(e && e.message ? e.message : e);
     dbg("synk feilet: " + sd.feil);
     lagreSynkData();
@@ -5154,6 +5188,7 @@ async function avgjørForslag(f, godkjenn, innst) {
   return true;
 }
 async function forslagMeny(innst) {
+  await ventSynk();
   for (;;) {
     const l = ventendeForslag();
     if (!l.length) {
@@ -5237,6 +5272,108 @@ async function synkInnstillinger(innst) {
   }
 }
 // ==== SYNK MED GITHUB SLUTT
+
+// ==== STEMPLING VIA SNARVEI → GITHUB (stempel/) START
+// Snarveien legger en liten fil i det private repoet: stempel/<tid>-<handling>.json
+//   {"h":"start|slutt|bytt","d":"2026-12-17","t":"08:15","p":"Prosjekt","u":"Under","sted":"Jobb"}
+// Appen henter filene ved oppstart, stempler stille (egne stemplinger i appen vinner) og sletter dem.
+async function listStempel(innst) {
+  const x = await ghKall(innst, innst.synk.privatRepo, "GET", "stempel");
+  if (x.status === 404) return [];
+  if (x.status !== 200 || !Array.isArray(x.json)) throw new Error(ghFeil(x));
+  return x.json.filter(f => f.type === "file" && /\.json$/.test(f.name)).sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+function bruksStempel(innst, s) {
+  const d = String(s.d || "");
+  const t = String(s.t || "");
+  const dm_ = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  const tm = /^(\d{1,2}):(\d{2})$/.exec(t);
+  if (!dm_ || !tm) return "ugyldig dato/tid";
+  const tid = new Date(+dm_[1], +dm_[2] - 1, +dm_[3], +tm[1], +tm[2]);
+  const hh = hm(tid);
+  const sted = s.sted || innst.sisteJobb || (innst.steder[0] && innst.steder[0].navn);
+  if (!sted) return "ingen sted";
+  const h = String(s.h || "").toLowerCase();
+  const pu = s.p && !/^(ingen|nei|-)$/i.test(s.p) ? { p: s.p, u: s.u || "" } : null;
+  const reg = hentReg(sted, d);
+  if (h === "start" || h === "inn") {
+    // Har du allerede en start den dagen, beholdes den
+    if (!reg.start) reg.start = hh;
+    if (reg.slutt && tilMin(reg.slutt) <= tilMin(reg.start)) reg.slutt = "";
+    settReg(sted, d, reg);
+    if (pu) {
+      lukkAktiv(tid);
+      startAktiv(sted, tid, pu);
+    }
+  } else if (h === "slutt" || h === "ut") {
+    lukkAktiv(tid);
+    const r2 = hentReg(sted, d);
+    r2.slutt = hh;
+    settReg(sted, d, r2);
+  } else if (h === "bytt" || h === "prosjekt") {
+    lukkAktiv(tid);
+    const r2 = hentReg(sted, d);
+    if (!r2.start) {
+      r2.start = hh;
+      settReg(sted, d, r2);
+    }
+    if (pu) startAktiv(sted, tid, pu);
+  } else return "ukjent handling «" + h + "»";
+  return null;
+}
+// Gir antall stemplinger som ble brukt. Kaster aldri feil; feil logges.
+async function behandleStempler(innst) {
+  if (!synkAktiv(innst) || !innst.synk.privatRepo || !Keychain.contains(GH_TOKEN)) return 0;
+  const sd = lastSynk();
+  sd.stemplet = sd.stemplet || {};
+  let brukt = 0;
+  try {
+    const liste = await Promise.race([listStempel(innst), pause(4000).then(() => null)]);
+    if (!liste || !liste.length) return 0;
+    for (const f of liste) {
+      try {
+        if (!sd.stemplet[f.name]) {
+          const g = await ghHent(innst, innst.synk.privatRepo, "stempel/" + f.name);
+          if (!g) continue;
+          let s = null;
+          try {
+            s = JSON.parse(g.tekst);
+          } catch (e) {}
+          const feil = s ? bruksStempel(innst, s) : "ugyldig JSON";
+          sd.stemplet[f.name] = feil ? "feil: " + feil : "ok";
+          if (feil) dbg(`stempel ${f.name}: ${feil}`);
+          else {
+            brukt++;
+            dbg(`stempel ${f.name}: brukt`);
+          }
+          lagreSynkData();
+        }
+        const d = await ghKall(innst, innst.synk.privatRepo, "DELETE", "stempel/" + f.name, { message: "stempel behandlet " + f.name, sha: f.sha });
+        if (d.status !== 200 && d.status !== 404) dbg("kunne ikke slette stempel " + f.name + ": " + ghFeil(d));
+      } catch (e) {
+        dbg("stempel " + f.name + " feilet: " + (e && e.message ? e.message : e));
+      }
+    }
+    const nøkler = Object.keys(sd.stemplet);
+    if (nøkler.length > 200) nøkler.sort().slice(0, nøkler.length - 200).forEach(k => delete sd.stemplet[k]);
+    if (brukt) {
+      synkSkitten = true;
+      lagreSynkData();
+    }
+  } catch (e) {
+    dbg("stempler feilet: " + (e && e.message ? e.message : e));
+  }
+  return brukt;
+}
+async function stemplerHjelp(innst) {
+  const s = innst.synk || {};
+  const repo = s.eier && s.privatRepo ? `${s.eier}/${s.privatRepo}` : "<eier>/<privat repo>";
+  await melding(
+    "Stemple via Snarveier uten å åpne appen",
+    `Snarveien legger en liten fil i ${repo} under stempel/. Neste gang du åpner Timeregistrering, hentes den og stemplingen legges inn med riktig klokkeslett. Dine egne stemplinger i appen går alltid foran.\n\nSnarvei (Hent innhold fra URL):\nURL: https://api.github.com/repos/${repo}/contents/stempel/TS-start.json\nMetode: PUT\nHoder: Authorization = Bearer <token>, Accept = application/vnd.github+json, X-GitHub-Api-Version = 2022-11-28\nBody (JSON): message = «stempel», content = Base64 av:\n{"h":"start","d":"DAG","t":"TID","p":"Hotell","u":"Gardiner"}\n\nTS = dato i formatet åååå-MM-dd'T'HH-mm-ss, DAG = åååå-MM-dd, TID = HH:mm (alt fra «Gjeldende dato»). h kan være start, slutt eller bytt. p og u er valgfrie.\n\nBruk et eget fine-grained token som bare gir lese- og skrivetilgang (Contents) til det private repoet. Gi aldri bort snarveien med token i.`
+  );
+}
+// ==== STEMPLING VIA SNARVEI → GITHUB SLUTT
 
 
 // ==== BRUKERFLATE (Scriptable)
@@ -5483,7 +5620,10 @@ async function redigerInnstillinger(innst, klynger) {
       innst.påminnelse = innst.påminnelse === false;
       lagreInnst(innst);
       await planleggPåminnelse(innst);
-    } else if (v === 9) await snarveiHjelp();
+    } else if (v === 9) {
+      await snarveiHjelp();
+      await stemplerHjelp(innst);
+    }
     else if (v === 10) await synkInnstillinger(innst);
     else if (v === 11) {
       await hoppOverPåminnelse(innst);
@@ -5871,22 +6011,27 @@ async function main() {
   // Snarveier og URL-kall går alltid mot de ekte dataene
   const argv0 = lesArgumenter();
   TESTMODUS = !argv0.handling && Keychain.contains(TESTFLAGG) && Keychain.get(TESTFLAGG) === "1";
+  const T0 = Date.now();
   const innst = lastInnst();
   if (!(await avklarMappe(innst))) return;
   await settDatamappe(innst);
   dbg("=== ny kjøring ===");
   autoBackup();
-  await planleggPåminnelse(innst);
+  planleggPåminnelse(innst).catch(() => {});
 
   // --- Snarvei/URL: scriptable:///run/Timeregistrering?handling=start (eller slutt, bytt, idag) ---
+  await behandleStempler(innst);
   const argv = lesArgumenter();
   if (argv.handling && (await kjørHandling(innst, argv))) {
     await synkHvisSkitten(innst);
     return;
   }
   await sjekkDatamappe(innst);
-  await synkNå(innst);
+  // Synk går i bakgrunnen mens menyen vises (den tok flere sekunder før menyen kom opp)
+  dbg(`oppstart til meny: ${Date.now() - T0} ms`);
+  synkNå(innst).catch(() => {});
   await hovedløkke(innst);
+  await ventSynk();
   await synkHvisSkitten(innst);
   await planleggPåminnelse(innst);
 }
