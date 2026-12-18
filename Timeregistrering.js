@@ -2295,6 +2295,7 @@ function hentReg(sted, nøk) {
     start: r.start || "",
     slutt: r.slutt || "",
     lunsj: r.lunsj === undefined ? null : r.lunsj,
+    lunsjFra: r.lunsjFra || "",
     linjer: Array.isArray(r.linjer) ? r.linjer : [],
     tl: r.tl || null,
   };
@@ -2308,6 +2309,7 @@ function settReg(sted, nøk, r) {
   else {
     lastMan().dager[k] = { start: r.start || "", slutt: r.slutt || "", lunsj: r.lunsj === null ? undefined : r.lunsj, linjer: r.linjer || [] };
     if (tl) lastMan().dager[k].tl = tl;
+    if (r.lunsjFra) lastMan().dager[k].lunsjFra = r.lunsjFra;
   }
   lagreMan();
 }
@@ -3666,6 +3668,8 @@ const DAGSIDE_CSS = `
 .fsbar .ch,.nud .ch{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;font-size:16px;margin:0 0 0 8px;touch-action:manipulation;box-sizing:border-box}
 .fsbar>span{display:flex;align-items:center}
 .fsin.kort .tl{height:140px}.fsin.kort .bx{top:24px;height:66px}.fsin.kort .tmk{top:96px}.fsin.kort .lg2{display:none}.fsin.kort .tlb{min-height:0;margin-top:4px}.fsin.kort .nud{margin-top:4px}
+.bx.lun{background:#8e8e93;background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.22) 0 6px,transparent 6px 12px);color:#fff}
+.bx.lun.auto{opacity:.7;border:2px dashed rgba(255,255,255,.8)}
 .nud{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--mut)}
 .nb{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mut);padding:4px 2px}
 .nb.gap{justify-content:center;color:var(--acc)}
@@ -3745,10 +3749,20 @@ function farge(p){return (D.farger&&D.farger[p])||"#5b6770"}
 function tlRange(){var T2=tider(),lo=1440,hi=0;T2.forEach(function(x){lo=Math.min(lo,x.f);hi=Math.max(hi,x.t)});
   var a=tilMin(effStart());if(a!==null)lo=Math.min(lo,a);var b=tilMin(effSlutt());if(b!==null)hi=Math.max(hi,b);
   if(D.aktiv){var af=tilMin(D.aktiv.fra),an=tilMin(D.aktiv.nå);if(af!==null)lo=Math.min(lo,af);if(an!==null)hi=Math.max(hi,an)}
+  var lq=lunsjPos();if(lq){lo=Math.min(lo,lq.f);hi=Math.max(hi,lq.t)}
   if(lo>hi){lo=420;hi=960}
   lo=Math.max(0,Math.floor((lo-30)/60)*60);hi=Math.min(1440,Math.ceil((hi+30)/60)*60);
   if(hi-lo<480)hi=Math.min(1440,lo+480);return [lo,hi]}
+function lunsjPos(){var len=effLunsj()||0;if(len<=0)return null;
+  var lf=tilMin(T.lunsjFra);
+  if(lf!==null)return {f:lf,t:Math.min(1439,lf+len),auto:false};
+  var s0=tilMin(effStart()),e0=tilMin(effSlutt()),c=690;
+  if(s0!==null&&e0!==null&&(c<s0+60||c+len>e0-60))c=Math.round(((s0+e0)/2-len/2)/5)*5;
+  return {f:c,t:Math.min(1439,c+len),auto:true}}
+function setLunsj(f,t){f=Math.max(0,f);t=Math.min(1439,t);if(t<f+5)t=f+5;T.lunsjFra=fmtT(f);T.lunsj=t-f}
 function tlTekst(){
+  if(sel===-2){var lp=lunsjPos();if(!lp)return '<span style="color:var(--mut)">Ingen lunsj. Velg lengde under Tider.</span>';
+    return '<span><i style="background:#8e8e93"></i>Lunsj · <b>'+fmtT(lp.f)+'–'+fmtT(lp.t)+'</b> · '+tt(lp.t-lp.f)+(lp.auto?' (foreslått plass)':'')+'</span>'}
   if(sel<0||!L[sel])return '<span style="color:var(--mut)">Trykk en periode for å velge den. Dra i tomt område for å bla.</span>';
   var x=tider()[sel],l=L[sel];
   return '<span><i style="background:'+farge(l.p)+'"></i>'+esc(l.p)+(l.u?' › '+esc(l.u):'')+' · <b>'+fmtT(x.f)+'–'+fmtT(x.t)+'</b> · '+tt(x.t-x.f)+'</span><span class="ch" data-tled="1">Rediger</span>'}
@@ -3765,20 +3779,24 @@ function tlHtml(){
     h+='<div class="bx'+(sel===i?' sel':'')+'" data-bx="'+i+'" style="left:'+((x.f-R[0])*px)+'px;width:'+Math.max(8,(x.t-x.f)*px)+'px;background:'+farge(l.p)+(x.ca&&sel!==i?';opacity:.8':'')+'"><span>'+esc(l.p)+(l.u?'<br>'+esc(l.u):'')+'</span></div>';
     });
   h+=tmkHtml(T2,R,px);
+  var lp2=lunsjPos();
+  if(lp2)h+='<div class="bx lun'+(sel===-2?' sel':'')+(lp2.auto?' auto':'')+'" data-bx="-2" style="left:'+((lp2.f-R[0])*px)+'px;width:'+Math.max(8,(lp2.t-lp2.f)*px)+'px"><span>Lunsj'+(lp2.auto?' (ca.)':'')+'</span></div>';
   if(D.aktiv){var af=tilMin(D.aktiv.fra),an=tilMin(D.aktiv.nå);if(af!==null&&an!==null&&an>af)h+='<div class="bx akt" style="left:'+((af-R[0])*px)+'px;width:'+((an-af)*px)+'px;background:'+farge(D.aktiv.p)+';touch-action:pan-x"><span>'+esc(D.aktiv.p)+'<br>pågår</span></div>'}
   h+='</div></div><div id="tlb" class="tlb">'+tlTekst()+'</div>';
   var sett={},lg='';L.forEach(function(l){if(!sett[l.p]){sett[l.p]=1;lg+='<span><i style="background:'+farge(l.p)+'"></i>'+esc(l.p)+'</span>'}});
+  if(lunsjPos())lg+='<span><i style="background:#8e8e93"></i>Lunsj</span>';
   return h+(lg?'<div class="lg2">'+lg+'</div>':'')}
 function fsHtml(){
   var rn=rotNå(),land=window.innerWidth>window.innerHeight,pl=(rn||land)?74:14;
   var st=rn?'width:100vh;height:100vw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg)':'width:100vw;height:100vh';
   var h='<div class="fsin'+((rn||land)?' kort':'')+'" style="position:absolute;left:0;top:0;overflow:hidden;display:flex;flex-direction:column;'+st+'">';
   h+='<div class="fsbar" style="padding:'+((rn||land)?'64px 96px 8px '+(pl+22)+'px':'168px 14px 8px 14px')+'"><b>Tidslinje</b><span><span class="ch" data-fsz="-1">−</span><span class="ch" data-fsz="1">+</span>'+(land?'':'<span class="ch" data-fsr="1">'+(rn?'Rett opp':'Roter')+'</span>')+'<span class="ch" data-fsx="1">Lukk</span></span></div>';
-  h+='<div style="flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 '+((rn||land)?74:14)+'px 24px '+pl+'px;min-height:0">'+tlHtml()+(sel>=0?'<div class="nud">Start <span class="ch" data-nudge="l-5">−5</span><span class="ch" data-nudge="l5">+5</span>Slutt <span class="ch" data-nudge="r-5">−5</span><span class="ch" data-nudge="r5">+5</span></div>':'')+'</div></div>';
+  h+='<div style="flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 '+((rn||land)?74:14)+'px 24px '+pl+'px;min-height:0">'+tlHtml()+((sel>=0||sel===-2)?'<div class="nud">Start <span class="ch" data-nudge="l-5">−5</span><span class="ch" data-nudge="l5">+5</span>Slutt <span class="ch" data-nudge="r-5">−5</span><span class="ch" data-nudge="r5">+5</span></div>':'')+'</div></div>';
   return h}
 function posTl(){
   var px=curPx(),R=tlRange(),T2=tider();
   document.querySelectorAll("#tl .bx[data-bx]").forEach(function(el){var x=T2[+el.dataset.bx];if(!x)return;el.style.left=((x.f-R[0])*px)+"px";el.style.width=Math.max(8,(x.t-x.f)*px)+"px"});
+  var le=document.querySelector("#tl .bx.lun"),lp3=lunsjPos();if(le&&lp3){le.style.left=((lp3.f-R[0])*px)+"px";le.style.width=Math.max(8,(lp3.t-lp3.f)*px)+"px"}
   var tl0=document.getElementById("tl");if(tl0){tl0.querySelectorAll(".tmk").forEach(function(el){el.parentNode.removeChild(el)});tl0.insertAdjacentHTML("beforeend",tmkHtml(T2,R,px))}
   var b=document.getElementById("tlb");if(b)b.innerHTML=tlTekst()}
 function fordelt(utenIx){var s=0;L.forEach(function(l,i){if(i!==utenIx)s+=l.min});return s}
@@ -3936,6 +3954,7 @@ document.addEventListener("click",function(e){
   else if(d.fsx!==undefined){fs=false}
   else if(d.fsz!==undefined){zi=Math.max(0,Math.min(PXF.length-1,zi+ +d.fsz))}
   else if(d.fsr!==undefined){rot=!rot}
+  else if(d.nudge!==undefined&&sel===-2){var lq3=lunsjPos();if(lq3){drag={lun:true,mode:d.nudge.charAt(0),f:lq3.f,t:lq3.t,px:2,rot:false};applyDrag(+d.nudge.slice(1));drag=null}}
   else if(d.nudge!==undefined&&sel>=0){var T9=tider();if(T9[sel]){drag={i:sel,mode:d.nudge.charAt(0),f:T9[sel].f,t:T9[sel].t,T2:T9,snap:JSON.parse(JSON.stringify(L)),px:2,rot:false};applyDrag(+d.nudge.slice(1));drag=null}}
   else if(d.gap!==undefined&&l){var tg=tider(),xg=tg[ed];if(d.gap==="p"&&tg[ed-1])settTid(ed,tg[ed-1].t,xg.t);else if(d.gap==="n"&&tg[ed+1])settTid(ed,xg.f,tg[ed+1].f)}
   else if(d.ld!==undefined){if(slettKlar==="l"+d.ld){L.splice(+d.ld,1);ed=-1;slettKlar=""}else{slettKlar="l"+d.ld;render();return}}
@@ -3975,11 +3994,19 @@ document.addEventListener("click",function(e){
 document.addEventListener("pointerdown",function(e){
   var b=e.target.closest(".bx.sel");if(!b)return;
   var rn=rotNå(),r=b.getBoundingClientRect(),x=rn?e.clientY-r.top:e.clientX-r.left,w=rn?r.height:r.width,z=Math.min(22,w/3);
-  var T2=tider(),i=+b.dataset.bx;if(!T2[i])return;
+  var T2=tider(),i=+b.dataset.bx;
+  if(i===-2){var lq2=lunsjPos();if(!lq2)return;
+    drag={lun:true,mode:x<z?"l":x>w-z?"r":"m",x0:rn?e.clientY:e.clientX,f:lq2.f,t:lq2.t,moved:false,px:curPx(),rot:rn};
+    try{b.setPointerCapture(e.pointerId)}catch(_){}return}
+  if(!T2[i])return;
   drag={i:i,mode:x<z?"l":x>w-z?"r":"m",x0:rn?e.clientY:e.clientX,f:T2[i].f,t:T2[i].t,T2:T2,snap:JSON.parse(JSON.stringify(L)),moved:false,px:curPx(),rot:rn};
   try{b.setPointerCapture(e.pointerId)}catch(_){}
 });
 function applyDrag(dm){
+  if(drag.lun){var f0=drag.f,t0=drag.t;if(drag.mode==="l")f0+=dm;else if(drag.mode==="r")t0+=dm;else{f0+=dm;t0+=dm}
+    if(drag.mode==="m"){var ln=drag.t-drag.f;if(f0<0){f0=0;t0=ln}if(t0>1439){t0=1439;f0=t0-ln}}
+    else{if(drag.mode==="l"&&f0>t0-5)f0=t0-5;if(drag.mode==="r"&&t0<f0+5)t0=f0+5}
+    setLunsj(f0,t0);if(drag.moved===undefined){render();lagre()}else posTl();return}
   var i=drag.i,T2=drag.T2,f=drag.f,t=drag.t,minF=0,maxT=1439;
   if(drag.mode==="l")f+=dm;else if(drag.mode==="r")t+=dm;else{f+=dm;t+=dm}
   if(i>0&&T2[i-1].t===drag.f)minF=T2[i-1].f+5;
@@ -4040,7 +4067,7 @@ async function dagsside(sted, nøk, initFn, etter) {
       sted,
       harTl: !!init,
       std: std(init),
-      tider: { start: reg.start || null, slutt: reg.slutt || null, lunsj: reg.lunsj },
+      tider: { start: reg.start || null, slutt: reg.slutt || null, lunsj: reg.lunsj, lunsjFra: reg.lunsjFra || null },
       linjer: reg.linjer.map(l => Object.assign({}, l)),
       prosjekter: prosj.map(x => ({ navn: x.navn, under: Array.isArray(x.under) ? x.under.slice() : [] })).sort((a, b) => (a.navn < b.navn ? -1 : 1)),
       bilder: n.bilder.map(b => ({ id: b.id, p: b.p || "", u: b.u || "", k: b.k || "", f: !!b.f && !b.p, fo: b.fo || "", pf: b.pf || "" })),
@@ -4075,6 +4102,7 @@ async function dagsside(sted, nøk, initFn, etter) {
       const t = s.tider || {};
       reg.start = ok(t.start);
       reg.slutt = ok(t.slutt);
+      reg.lunsjFra = ok(t.lunsjFra);
       reg.lunsj = t.lunsj === null || t.lunsj === undefined ? null : Math.max(0, Math.round(+t.lunsj) || 0);
       reg.linjer = (s.linjer || [])
         .map(l => Object.assign({}, l, { p: String(l.p || "").trim(), u: String(l.u || "").trim(), b: String(l.b || "").trim(), min: Math.round(+l.min) || 0 }))
