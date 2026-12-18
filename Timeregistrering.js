@@ -1347,6 +1347,7 @@ ${c.stort.knapper.map((k, i) => `<div class="stb${i ? " b2" : ""}" data-act="${k
 ${c.tiles.length ? `<div class="nokkel">
 ${c.tiles.map(t => `  <div><b>${esc(t[0])}</b><span>${esc(t[1])}</span></div>`).join("\n")}
 </div>` : ""}
+${c.stripeHtml || ""}
 ${(c.grupper || [{ knapper: c.knapper }])
   .map(
     g => `${g.tittel ? `<h2>${esc(g.tittel)}</h2>` : ""}<div class="knapper">
@@ -2868,6 +2869,82 @@ function byttProsjektNavn(gammel, ny) {
 }
 
 // Prosjekter: ferdig/aktiv, referanse (kunde/nr), nytt navn
+// ---------- Farger og tidslinje ----------
+const PROSJEKT_FARGER = ["#3572a5", "#a02d5f", "#f0a03f", "#4a14c8", "#2e9d6b", "#d9534f", "#17a2b8", "#8e6bbf", "#b08800", "#5b6770"];
+// Fast farge per prosjekt: første ubrukte i paletten, lagres på prosjektet
+function prosjektFarge(navn) {
+  const m = lastMan();
+  const x = m.prosjekter.find(y => y.navn === navn);
+  if (x && x.farge) return x.farge;
+  const brukt = m.prosjekter.map(y => y.farge).filter(Boolean);
+  let c = PROSJEKT_FARGER.find(f => !brukt.includes(f));
+  if (!c) {
+    let h = 0;
+    for (const ch of String(navn)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    c = PROSJEKT_FARGER[h % PROSJEKT_FARGER.length];
+  }
+  if (x) {
+    x.farge = c;
+    lagreMan();
+  }
+  return c;
+}
+// Fra/til i minutter for hver linje: lagrede tider, ellers lagt etter hverandre fra dagens start (ca = utregnet)
+function linjeTider(reg) {
+  let c = tilMin(reg.start);
+  if (c === null) c = 0;
+  return reg.linjer.map(l => {
+    const lf = tilMin(l.fra);
+    const lt = tilMin(l.til);
+    let f;
+    let t;
+    let ca;
+    if (lf !== null && lt !== null && lt > lf) {
+      f = lf;
+      t = lt;
+      ca = false;
+    } else {
+      f = c;
+      t = c + l.min;
+      ca = true;
+    }
+    c = t;
+    return { f, t, ca };
+  });
+}
+// Liten tidslinje (bare visning) for forsiden/prosjektmodus
+function stripeHtml(sted, nøk) {
+  const reg = hentReg(sted, nøk);
+  const T = linjeTider(reg);
+  const ak = lastMan().aktiv;
+  const nå = new Date();
+  const bokser = reg.linjer.map((l, i) => ({ p: l.p, u: l.u, f: T[i].f, t: T[i].t, ak: false }));
+  if (ak && ak.nøk === nøk && ak.sted === sted) {
+    const f = new Date(ak.fra).getHours() * 60 + new Date(ak.fra).getMinutes();
+    const t = nå.getHours() * 60 + nå.getMinutes();
+    if (t > f) bokser.push({ p: ak.p, u: ak.u, f, t, ak: true });
+  }
+  if (!bokser.length) return "";
+  let lo = Math.min(...bokser.map(b => b.f));
+  let hi = Math.max(...bokser.map(b => b.t));
+  lo = Math.max(0, Math.floor((lo - 15) / 60) * 60);
+  hi = Math.min(1440, Math.ceil((hi + 15) / 60) * 60);
+  if (hi - lo < 180) hi = Math.min(1440, lo + 180);
+  const pst = v => (((v - lo) / (hi - lo)) * 100).toFixed(2);
+  const navn = [];
+  bokser.forEach(b => navn.includes(b.p) || navn.push(b.p));
+  const hm2 = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const boks = bokser
+    .map(b => {
+      const c = prosjektFarge(b.p);
+      const bg = b.ak ? `repeating-linear-gradient(135deg,${c},${c} 6px,${c}99 6px,${c}99 12px)` : c;
+      return `<div style="position:absolute;top:0;bottom:0;left:${pst(b.f)}%;width:${(((b.t - b.f) / (hi - lo)) * 100).toFixed(2)}%;background:${bg};border-radius:4px"></div>`;
+    })
+    .join("");
+  const teiknf = navn.map(p => `<span style="display:inline-flex;align-items:center;gap:5px;margin-right:12px"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${prosjektFarge(p)}"></i>${esc(p)}</span>`).join("");
+  return `<div data-act="dag" data-n="${esc(nøk)}" style="margin:12px 16px 0;cursor:pointer"><div style="position:relative;height:34px;background:rgba(128,128,128,.14);border-radius:8px;overflow:hidden">${boks}</div><div style="display:flex;justify-content:space-between;font-size:11px;opacity:.6;margin-top:3px"><span>${hm2(lo)}</span><span>${hm2(hi % 1440 === 0 && hi ? 1439 : hi)}</span></div><div style="font-size:12px;margin-top:6px;opacity:.85">${teiknf}</div></div>`;
+}
+
 // Første og siste dato (nøkler) med timer på prosjektet. Ferdigdato lagres på prosjektet når det merkes ferdig.
 function prosjektDatoer(navn) {
   const m = lastMan();
@@ -3447,6 +3524,7 @@ function prosjektmodusData(sted, innst) {
       ["hjem", "Startside"],
     ],
     grupper,
+    stripeHtml: stripeHtml(sted, nøk0),
     stort: ak
       ? {
           etikett: `Pågår nå · ${tidTekst(akMin)}`,
@@ -3567,6 +3645,20 @@ const DAGSIDE_CSS = `
 .kort2 h3{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--mut);letter-spacing:.05em;text-transform:uppercase}
 .rad2{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .tidg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tlv{overflow-x:auto;-webkit-overflow-scrolling:touch;background:var(--grå);border-radius:10px}
+.tl{position:relative;height:104px}
+.th2{position:absolute;top:0;bottom:0;border-left:1px solid rgba(128,128,128,.3);font-size:11px;color:var(--mut);padding:2px 0 0 3px;pointer-events:none}
+.bx{position:absolute;top:24px;height:52px;border-radius:7px;color:#fff;font-size:11px;line-height:1.25;padding:5px 6px;box-sizing:border-box;overflow:hidden;touch-action:pan-x;user-select:none;-webkit-user-select:none}
+.bx span{pointer-events:none;display:block;white-space:nowrap;text-shadow:0 0 2px rgba(0,0,0,.35)}
+.bx.sel{outline:2px solid #fff;outline-offset:-2px;touch-action:none;z-index:2;box-shadow:0 0 0 2px var(--acc)}
+.bx.sel:before,.bx.sel:after{content:"";position:absolute;top:0;bottom:0;width:11px;background:rgba(255,255,255,.4)}
+.bx.sel:before{left:0}.bx.sel:after{right:0}
+.bx.akt{opacity:.9;border:2px dashed #fff;background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.18) 0 6px,transparent 6px 12px)}
+.tmk{position:absolute;top:80px;font-size:11px;color:var(--mut);pointer-events:none}
+.tlb{font-size:13px;margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:30px}
+.tlb i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.lg2{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;margin-top:6px;color:var(--mut)}
+.lg2 i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
 .nb{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mut);padding:4px 2px}
 .nb.gap{justify-content:center;color:var(--acc)}
 .tidg label{font-size:12px;color:var(--mut);display:block;margin-bottom:2px}
@@ -3638,6 +3730,32 @@ function settTid(i,f,t){var T2=tider(),old=T2[i];if(!old)return;mat(i);
   if(i>0&&T2[i-1].t===old.f&&f!==old.f){mat(i-1);var p=L[i-1];p.til=fmtT(f);p.min=Math.max(0,f-tilMin(p.fra))}
   if(i<L.length-1&&T2[i+1].f===old.t&&t!==old.t){mat(i+1);var n=L[i+1];n.fra=fmtT(t);n.min=Math.max(0,tilMin(n.til)-t)}
   L[i].fra=fmtT(f);L[i].til=fmtT(t);L[i].min=Math.max(0,t-f)}
+var PX=2,sel=-1,drag=null;
+function farge(p){return (D.farger&&D.farger[p])||"#5b6770"}
+function tlRange(){var T2=tider(),lo=1440,hi=0;T2.forEach(function(x){lo=Math.min(lo,x.f);hi=Math.max(hi,x.t)});
+  var a=tilMin(effStart());if(a!==null)lo=Math.min(lo,a);var b=tilMin(effSlutt());if(b!==null)hi=Math.max(hi,b);
+  if(D.aktiv){var af=tilMin(D.aktiv.fra),an=tilMin(D.aktiv.nå);if(af!==null)lo=Math.min(lo,af);if(an!==null)hi=Math.max(hi,an)}
+  if(lo>hi){lo=420;hi=960}
+  lo=Math.max(0,Math.floor((lo-30)/60)*60);hi=Math.min(1440,Math.ceil((hi+30)/60)*60);
+  if(hi-lo<480)hi=Math.min(1440,lo+480);return [lo,hi]}
+function tlTekst(){
+  if(sel<0||!L[sel])return '<span style="color:var(--mut)">Trykk en periode for å velge den. Dra i tomt område for å bla.</span>';
+  var x=tider()[sel],l=L[sel];
+  return '<span><i style="background:'+farge(l.p)+'"></i>'+esc(l.p)+(l.u?' › '+esc(l.u):'')+' · <b>'+fmtT(x.f)+'–'+fmtT(x.t)+'</b> · '+tt(x.t-x.f)+'</span><span class="ch" data-tled="1">Rediger</span>'}
+function tlHtml(){
+  var R=tlRange(),T2=tider(),h='<div id="tlv" class="tlv"><div id="tl" class="tl" style="width:'+((R[1]-R[0])*PX)+'px">';
+  for(var m=R[0];m<R[1];m+=60)h+='<div class="th2" style="left:'+((m-R[0])*PX)+'px">'+("0"+m/60).slice(-2)+'</div>';
+  L.forEach(function(l,i){var x=T2[i];
+    h+='<div class="bx'+(sel===i?' sel':'')+'" data-bx="'+i+'" style="left:'+((x.f-R[0])*PX)+'px;width:'+Math.max(8,(x.t-x.f)*PX)+'px;background:'+farge(l.p)+(x.ca&&sel!==i?';opacity:.8':'')+'"><span>'+esc(l.p)+(l.u?'<br>'+esc(l.u):'')+'</span></div>';
+    if((x.t-x.f)*PX>46)h+='<div class="tmk" style="left:'+((x.f-R[0])*PX)+'px">'+fmtT(x.f)+'</div>'});
+  if(D.aktiv){var af=tilMin(D.aktiv.fra),an=tilMin(D.aktiv.nå);if(af!==null&&an!==null&&an>af)h+='<div class="bx akt" style="left:'+((af-R[0])*PX)+'px;width:'+((an-af)*PX)+'px;background:'+farge(D.aktiv.p)+';touch-action:pan-x"><span>'+esc(D.aktiv.p)+'<br>pågår</span></div>'}
+  h+='</div></div><div id="tlb" class="tlb">'+tlTekst()+'</div>';
+  var sett={},lg='';L.forEach(function(l){if(!sett[l.p]){sett[l.p]=1;lg+='<span><i style="background:'+farge(l.p)+'"></i>'+esc(l.p)+'</span>'}});
+  return h+(lg?'<div class="lg2">'+lg+'</div>':'')}
+function posTl(){
+  var R=tlRange(),T2=tider();
+  document.querySelectorAll("#tl .bx[data-bx]").forEach(function(el){var x=T2[+el.dataset.bx];if(!x)return;el.style.left=((x.f-R[0])*PX)+"px";el.style.width=Math.max(8,(x.t-x.f)*PX)+"px"});
+  var b=document.getElementById("tlb");if(b)b.innerHTML=tlTekst()}
 function fordelt(utenIx){var s=0;L.forEach(function(l,i){if(i!==utenIx)s+=l.min});return s}
 function pNavn(){var a=[];D.prosjekter.forEach(function(p){a.push(p.navn)});return a}
 function underFor(p){
@@ -3667,6 +3785,7 @@ function oppdaterSum(){
   el.innerHTML="Timer <b>"+tt(t)+"</b> · fordelt <b>"+tt(f)+"</b> · "+(igjen<0?'<span class="feil">for mye: '+tt(-igjen)+'</span>':'ikke fordelt <b>'+tt(igjen)+'</b>');
 }
 function render(){
+  var tv0=document.getElementById("tlv"),sl0=tv0?tv0.scrollLeft:null;
   var h='<h1>'+esc(D.tittel)+'</h1><p class="sub">'+esc(D.sted)+'</p>';
   // Tider
   h+='<div class="kort2"><h3>Tider</h3><div class="tidg"><div><label>Inn</label><input type="time" id="ts" value="'+esc(effStart())+'"></div><div><label>Ut</label><input type="time" id="tu" value="'+esc(effSlutt())+'"></div></div>';
@@ -3676,6 +3795,7 @@ function render(){
   if(endret())h+='<div class="lite" data-tl="1" style="color:var(--acc)">Tilbake til tidslinjens tider</div>';
   else if(D.harTl)h+='<div class="lite">Tidene kommer fra tidslinjen. Endrer du dem, blir de manuelle.</div>';
   h+='<div class="sum2" id="sum"></div></div>';
+  h+='<div class="kort2"><h3>Tidslinje</h3>'+tlHtml()+'</div>';
   // Prosjekter
   h+='<div class="kort2"><h3>Prosjekttid</h3>';
   var rek=[],seen={};L.forEach(function(l,i){if(!seen[l.p]){seen[l.p]=1;rek.push(l.p)}});
@@ -3710,6 +3830,8 @@ function render(){
   document.getElementById("app").innerHTML=h;
   oppdaterSum();
   tegnArk();
+  var tv1=document.getElementById("tlv");
+  if(tv1){if(sl0!==null)tv1.scrollLeft=sl0;else{var T3=tider(),R3=tlRange();if(T3.length)tv1.scrollLeft=Math.max(0,(T3[0].f-R3[0])*PX-40)}}
 }
 function linjeEd(i){
   var l=L[i]||{p:sistP(),u:"",b:"",min:0};
@@ -3763,7 +3885,7 @@ function tegnArk(){
 }
 function tid(v){return v&&tilMin(v)!==null?v:null}
 document.addEventListener("click",function(e){
-  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-gap],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam],[data-kamn],[data-bf],[data-bpv],[data-nbf],[data-nbpv],[data-tegn],[data-pr],[data-pa],[data-ufjern]");
+  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-gap],[data-bx],[data-tled],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam],[data-kamn],[data-bf],[data-bpv],[data-nbf],[data-nbpv],[data-tegn],[data-pr],[data-pa],[data-ufjern]");
   if(!t)return;
   var d=t.dataset, l=ed>=0?(L[ed]||null):null;
   if(d.l!==undefined){T.lunsj=+d.l}
@@ -3778,6 +3900,8 @@ document.addEventListener("click",function(e){
   else if(d.enyu!==undefined){nyU=!nyU}
   else if(d.st!==undefined&&l){var xs=tider()[ed];settTid(ed,xs.f,Math.min(1439,xs.f+Math.max(0,l.min+ +d.st)))}
   else if(d.rest!==undefined&&l){var xr=tider()[ed];settTid(ed,xr.f,Math.min(1439,xr.f+Math.max(0,total()-fordelt(ed))))}
+  else if(d.bx!==undefined){if(sel!==+d.bx){sel=+d.bx}else return}
+  else if(d.tled!==undefined&&sel>=0){ed=sel;nyP=false;nyU=false;slettKlar=""}
   else if(d.gap!==undefined&&l){var tg=tider(),xg=tg[ed];if(d.gap==="p"&&tg[ed-1])settTid(ed,tg[ed-1].t,xg.t);else if(d.gap==="n"&&tg[ed+1])settTid(ed,xg.f,tg[ed+1].f)}
   else if(d.ld!==undefined){if(slettKlar==="l"+d.ld){L.splice(+d.ld,1);ed=-1;slettKlar=""}else{slettKlar="l"+d.ld;render();return}}
   else if(d.b!==undefined){bOpen=+d.b;slettKlar=""}
@@ -3813,6 +3937,28 @@ document.addEventListener("click",function(e){
     return}
   render();lagre();
 });
+document.addEventListener("pointerdown",function(e){
+  var b=e.target.closest(".bx.sel");if(!b)return;
+  var i=+b.dataset.bx,r=b.getBoundingClientRect(),x=e.clientX-r.left,w=r.width,z=Math.min(22,w/3);
+  var T2=tider();if(!T2[i])return;
+  drag={i:i,mode:x<z?"l":x>w-z?"r":"m",x0:e.clientX,f:T2[i].f,t:T2[i].t,T2:T2,snap:JSON.parse(JSON.stringify(L)),moved:false};
+  try{b.setPointerCapture(e.pointerId)}catch(_){}
+});
+document.addEventListener("pointermove",function(e){
+  if(!drag)return;e.preventDefault();
+  var dm=Math.round((e.clientX-drag.x0)/PX/5)*5;if(dm===0&&!drag.moved)return;drag.moved=true;
+  var i=drag.i,T2=drag.T2,f=drag.f,t=drag.t,minF=0,maxT=1439;
+  if(drag.mode==="l")f+=dm;else if(drag.mode==="r")t+=dm;else{f+=dm;t+=dm}
+  if(i>0&&T2[i-1].t===drag.f)minF=T2[i-1].f+5;
+  if(i<L.length-1&&T2[i+1].f===drag.t)maxT=T2[i+1].t-5;
+  if(drag.mode==="m"){var len=drag.t-drag.f;if(f<minF){f=minF;t=f+len}if(t>maxT){t=maxT;f=t-len}}
+  else{f=Math.max(minF,f);t=Math.min(maxT,t);if(drag.mode==="l"&&f>t-5)f=t-5;if(drag.mode==="r"&&t<f+5)t=f+5}
+  L.splice(0,L.length);drag.snap.forEach(function(x){L.push(JSON.parse(JSON.stringify(x)))});
+  settTid(i,f,t);posTl();
+},{passive:false});
+function slippDrag(){if(!drag)return;var m=drag.moved;drag=null;if(m){render();lagre()}}
+document.addEventListener("pointerup",slippDrag);
+document.addEventListener("pointercancel",slippDrag);
 document.addEventListener("change",function(e){
   var t=e.target;
   if(t.id==="ts"){T.start=tid(t.value);render();lagre()}
@@ -3862,9 +4008,14 @@ async function dagsside(sted, nøk, initFn, etter) {
       dagnotat: n.tekst || "",
       felles: n.felles || "",
       thumbs: {},
+      farger: {},
+      aktiv: null,
       sistP: (lastMan().siste && lastMan().siste.p) || "",
       åpne: åpne === undefined ? null : åpne,
     };
+    prosj.concat(reg.linjer.map(l => ({ navn: l.p }))).forEach(x => x.navn && (D.farger[x.navn] = prosjektFarge(x.navn)));
+    const ak0 = lastMan().aktiv;
+    if (ak0 && ak0.nøk === nøk && ak0.sted === sted) D.aktiv = { p: ak0.p, u: ak0.u || "", fra: hm(new Date(ak0.fra)), nå: hm(new Date()) };
     if (!D.std.total && !init) {
       const a = tilMin(reg.start);
       const b = tilMin(reg.slutt);
