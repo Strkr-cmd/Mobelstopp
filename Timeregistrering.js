@@ -1338,10 +1338,10 @@ ${c.test ? '<div class="testbanner">🧪 TESTMODUS – ekte data er ikke berørt
 ${c.tiles.map(t => `  <div><b>${esc(t[0])}</b><span>${esc(t[1])}</span></div>`).join("\n")}
 </div>
 <div class="knapper">
-${c.knapper.map(k => `  <div class="knapp${k[3] ? " h" : ""}" data-act="${k[0]}">${esc(k[1])}<small>${esc(k[2])}</small></div>`).join("\n")}
+${c.knapper.map(k => `  <div class="knapp${k[3] ? " h" : ""}" data-act="${k[0]}"${k[4] ? ` data-n="${esc(k[4])}"` : ""}>${esc(k[1])}<small>${esc(k[2])}</small></div>`).join("\n")}
 </div>
-<h2>Siste registrerte dager · trykk for å endre</h2>
-${kort || '<div class="bunn">Ingen registreringer ennå. Stemple inn for å komme i gang.</div>'}
+<h2>${esc(c.tittelKort || "Siste registrerte dager · trykk for å endre")}</h2>
+${kort || `<div class="bunn">${esc(c.tomTekst || "Ingen registreringer ennå. Stemple inn for å komme i gang.")}</div>`}
 <div id="toast" style="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#000c;color:#fff;padding:8px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none">Åpner …</div>
 <div class="bunn">Lukk med ✕ øverst til venstre for å avslutte</div>
 <script>
@@ -2677,7 +2677,7 @@ async function byttProsjekt(sted, o = {}) {
     ekstra = `\nStart i dag satt til ${reg.start}.`;
   }
   if (pu) startAktiv(sted, t, pu);
-  await melding(pu ? "Prosjekt startet" : "Prosjekt avsluttet", `${pu ? puTekst(pu) + " fra " + hm(t) : hm(t)}${lukketTekst(r)}${ekstra}`);
+  if (!o.stille) await melding(pu ? "Prosjekt startet" : "Prosjekt avsluttet", `${pu ? puTekst(pu) + " fra " + hm(t) : hm(t)}${lukketTekst(r)}${ekstra}`);
   return true;
 }
 
@@ -3180,6 +3180,7 @@ function forsideData(sted, innst) {
       ["notat", "Notat og bilder i dag", "tekst og bilder", false],
       ["reg", "Registrering", "andre dager, prosjekter", false],
       ["prosjekter", "Prosjekter", "nytt navn, ferdig, referanse", false],
+      ["prosjektmodus", "Prosjektmodus", "bare prosjekter, ett trykk", false],
       ["sok", "Søk", "notater, bilder, kunder, steder", false],
       ["ordre", "Ordrer", "kunder og bestillinger", false],
       ["rapporter", "Rapporter", "prosjekt, logg, timeliste", false],
@@ -3194,6 +3195,98 @@ function forsideData(sted, innst) {
     varsel: påminnelseTekst(innst),
   };
 }
+
+
+// ==== PROSJEKTMODUS START
+// Egen forside bare for prosjekter: trykk et prosjekt for å starte/bytte, avslutt pågående, nytt prosjekt, notat. «Gå til startsiden» viser alt.
+function prosjektmodusData(sted, innst) {
+  const nå = new Date();
+  const nøk0 = dagNøkkel(nå);
+  const m = lastMan();
+  const reg = hentReg(sted, nøk0);
+  const ak = m.aktiv;
+  const minI = {};
+  reg.linjer.forEach(l => (minI[l.p] = (minI[l.p] || 0) + l.min));
+  const rekke = [];
+  Object.keys(m.dager)
+    .filter(k => k.startsWith(sted + "|"))
+    .sort()
+    .reverse()
+    .forEach(k => (m.dager[k].linjer || []).forEach(l => l.p && !rekke.includes(l.p) && rekke.push(l.p)));
+  const åpne = m.prosjekter.filter(x => !x.ferdig).map(x => x.navn);
+  const navn = rekke.filter(n => åpne.includes(n)).concat(åpne.filter(n => !rekke.includes(n)).sort());
+  if (ak && !navn.includes(ak.p)) navn.unshift(ak.p);
+  const akMin = ak ? Math.max(0, Math.round((+nå - ak.fra) / MIN)) : 0;
+  const sum = Object.keys(minI).reduce((t, k) => t + minI[k], 0) + akMin;
+  const fd = forsideData(sted, innst);
+  const knapper = [];
+  if (ak) knapper.push(["pstopp", "Avslutt pågående", `${puTekst(ak)} · ${tidTekst(akMin)}`, false]);
+  navn.forEach(n => {
+    const er = ak && ak.p === n;
+    knapper.push(["pstart", n, er ? `pågår siden ${hm(new Date(ak.fra))}${ak.u ? " · " + ak.u : ""}` : minI[n] ? `${tidTekst(minI[n])} i dag` : "ikke i dag", !!er, n]);
+  });
+  knapper.push(["pnytt", "Nytt prosjekt", "opprett og start", false]);
+  knapper.push(["prosjekter", "Rediger prosjekter", "navn, ferdig, referanse", false]);
+  knapper.push(["hjem", "Gå til startsiden", "stempling, søk, rapporter …", false]);
+  return {
+    sted: `Prosjekter · ${sted}`,
+    stor: ak ? ak.p : "Ingen pågår",
+    dato: ak ? `${ak.u ? ak.u + " · " : ""}siden ${hm(new Date(ak.fra))}` : fd.dato,
+    liten: "",
+    tiles: [
+      [tidTekst(sum), "prosjekttid i dag"],
+      [String(navn.length), "åpne prosjekter"],
+      [ak ? hm(new Date(ak.fra)) : "–", "pågår fra"],
+    ],
+    knapper,
+    kort: fd.kort.filter(k => k.nøk === nøk0),
+    tittelKort: "I dag · trykk for å endre",
+    tomTekst: "Ingen timer ført i dag ennå. Trykk et prosjekt for å starte.",
+    test: TESTMODUS,
+    sist: "",
+    varsel: "",
+  };
+}
+async function prosjektModus(innst, wvIn) {
+  const sted0 = await finnSted(innst, null);
+  if (!sted0) return;
+  const st = () => innst.sisteJobb || sted0;
+  const kjør = async (type, n, wv) => {
+    const sted = st();
+    if (type === "pstart") {
+      const u = await velgUnder(n);
+      if (u === undefined) return;
+      await byttProsjekt(sted, { prosjekt: { p: n, u }, spør: false, stille: true });
+    } else if (type === "pstopp") await byttProsjekt(sted, { prosjekt: null, spør: false, stille: true });
+    else if (type === "pnytt") {
+      const t = new GAlert();
+      t.title = "Nytt prosjekt";
+      t.addTextField("f.eks. Kulturhuset", "");
+      t.addAction("Lagre og start");
+      t.addCancelAction("Avbryt");
+      if ((await t.present()) >= 0) {
+        const p = t.textFieldValue(0).trim();
+        if (p) {
+          const u = await velgUnder(p);
+          if (u !== undefined) await byttProsjekt(sted, { prosjekt: { p, u }, spør: false, stille: true });
+        }
+      }
+    } else if (type === "prosjekter") await prosjekterMeny();
+    else if (type === "notat" || type === "dag") await dagsside(sted, n || dagNøkkel(new Date()), null, null);
+    else if (type === "hjem") {
+      await forsideVis(innst, wv);
+      return "ferdig";
+    }
+    await synkHvisSkitten(innst);
+  };
+  await grafiskSide(
+    y => byggForsideHtml(Object.assign(prosjektmodusData(st(), innst), { y })),
+    kjør,
+    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, lastSynk().behandlet]),
+    wvIn
+  );
+}
+// ==== PROSJEKTMODUS SLUTT
 
 // Argumenter fra URL eller Snarvei: handling=start|slutt|bytt|idag, prosjekt, under, tid=HH:MM, spør=nei, sted
 function lesArgumenter() {
@@ -3227,6 +3320,11 @@ async function kjørHandling(innst, o) {
   else if (h === "slutt" || h === "ut") await stempleUt(sted, opt);
   else if (h === "bytt" || h === "prosjekt") await byttProsjekt(sted, opt);
   else if (h === "idag") await hovedløkke(innst);
+  else if (h === "prosjekter" || h === "prosjektmodus") {
+    SNARVEI = false; // egen side med grafiske dialoger
+    GRAFISK_DIALOG = !innst.enkelVisning;
+    await prosjektModus(innst);
+  }
   else return false;
   return true;
 }
@@ -6358,6 +6456,7 @@ async function hovedløkke(innst) {
     const vert = fn => (innst.enkelVisning ? fn() : medVert(innst, fn));
     const valg = [
       ["Start uten tidslinje", async () => (await forsideVis(innst), true)],
+      ["Start i prosjektmodus", async () => (await prosjektModus(innst), true)],
       ["Rapporter uten tidslinje", async () => (await vert(() => tidslinjeØkt(innst, null, true)), true)],
       ["Velg tidslinje", async () => (await vert(() => tidslinjeØkt(innst)), true)],
     ];
@@ -6407,8 +6506,12 @@ async function forsideVis(innst, wvIn) {
   }
   const st = () => innst.sisteJobb || sted0;
   const dag0 = () => dagNøkkel(new Date());
-  const kjør = async (type, nøk) => {
+  const kjør = async (type, nøk, wv) => {
     const sted = st();
+    if (type === "prosjektmodus") {
+      await prosjektModus(innst, wv);
+      return "ferdig";
+    }
     if (type === "stempel") {
       const r = hentReg(sted, dag0());
       if (r.start && !r.slutt) await stempleUt(sted);
@@ -6441,7 +6544,8 @@ async function grafiskSide(lag, kjør, tilstand, wvIn) {
   let sistTrykk = 0;
   const håndter = async (type, nøkkel, y) => {
     const før = tilstand();
-    await kjør(type, nøkkel);
+    const res = await kjør(type, nøkkel, wv);
+    if (res === "ferdig") return; // kjør har byttet innholdet i siden selv
     try {
       if (tilstand() === før) {
         dbg("uendret – siden lastes ikke på nytt");
