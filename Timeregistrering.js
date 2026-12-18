@@ -3738,9 +3738,11 @@ function tider(){var c=tilMin(effStart());if(c===null)c=0;var r=[];L.forEach(fun
   if(lf!==null&&lt!==null&&lt>lf){f=lf;t=lt;ca=false}else{f=c;t=c+l.min;ca=true}
   r.push({f:f,t:t,ca:ca});c=t});return r}
 function mat(i){var x=tider()[i];if(!x||!L[i])return;L[i].fra=fmtT(x.f);L[i].til=fmtT(x.t)}
-function grense(i,T2){var o=T2[i],lo=0,hi=1439;T2.forEach(function(x,j){if(j===i)return;
-  var adjP=j===i-1&&x.t===o.f,adjN=j===i+1&&x.f===o.t;if(adjP||adjN)return;
-  if(x.t<=o.f)lo=Math.max(lo,x.t);else if(x.f>=o.t)hi=Math.min(hi,x.f)});return {lo:lo,hi:hi}}
+function grense(i,T2){var o=T2[i],lo=0,hi=1439,bf=-1,bt=1e9;T2.forEach(function(x,j){if(j===i)return;
+  if(x.f<o.f&&x.f>bf){bf=x.f;lo=Math.max(lo,x.f+5)}
+  if(x.t>o.t&&x.t<bt){bt=x.t;hi=Math.min(hi,x.t-5)}});
+  var lp=lunsjPos();if(lp&&!lp.auto){if(lp.t<=o.f)lo=Math.max(lo,lp.t);else if(lp.f>=o.t)hi=Math.min(hi,lp.f)}
+  return {lo:lo,hi:hi}}
 function ovl(){var T2=tider().slice().sort(function(a,b){return a.f-b.f}),e=0,s=0;T2.forEach(function(x){if(x.f<e)s+=Math.min(e,x.t)-x.f;e=Math.max(e,x.t)});return s}
 function ovlTekst(){var o=ovl(),h="";if(o>0)h+='<span class="ch" data-fixo="1" style="color:#ff453a">Overlapp '+tt(o)+' · Fjern</span>';
   var a=tilMin(effStart()),b=tilMin(effSlutt()),sm=0;L.forEach(function(l){sm+=l.min||0});
@@ -3750,9 +3752,10 @@ function fiksOvl(){var idx=L.map(function(_,i){return i});for(var k=0;k<L.length
   idx.forEach(function(i){var l=L[i],f=tilMin(l.fra),t=tilMin(l.til);if(f<e)f=e;if(t<f)t=f;l.fra=fmtT(f);l.til=fmtT(t);l.min=t-f;e=Math.max(e,t)})}
 function settTid(i,f,t){var T2=tider(),old=T2[i];if(!old)return;
   var g=grense(i,T2);f=Math.max(f,g.lo);t=Math.min(t,g.hi);if(t<f+5)return;
-  for(var k=0;k<L.length;k++)mat(k);
-  if(i>0&&T2[i-1].t===old.f&&f!==old.f){mat(i-1);var p=L[i-1];p.til=fmtT(f);p.min=Math.max(0,f-tilMin(p.fra))}
-  if(i<L.length-1&&T2[i+1].f===old.t&&t!==old.t){mat(i+1);var n=L[i+1];n.fra=fmtT(t);n.min=Math.max(0,tilMin(n.til)-t)}
+  for(var k=0;k<L.length;k++)mat(k);var T3=tider();
+  T3.forEach(function(x,j){if(j===i)return;
+    if(x.f<f&&x.t>f&&x.t<=t+0){L[j].til=fmtT(f);L[j].min=f-x.f}
+    else if(x.f<t&&x.t>t&&x.f>=f){L[j].fra=fmtT(t);L[j].min=x.t-t}});
   L[i].fra=fmtT(f);L[i].til=fmtT(t);L[i].min=Math.max(0,t-f)}
 var PX=2,sel=-1,drag=null,fs=false,rot=false,zi=1,PXF=[4,6,10,16],tlKey="";
 function curPx(){return fs?PXF[zi]:PX}
@@ -4025,8 +4028,6 @@ function applyDrag(dm){
   var i=drag.i,T2=drag.T2,f=drag.f,t=drag.t,minF=0,maxT=1439;
   if(drag.mode==="l")f+=dm;else if(drag.mode==="r")t+=dm;else{f+=dm;t+=dm}
   var gr=grense(i,T2);minF=gr.lo;maxT=gr.hi;
-  if(i>0&&T2[i-1].t===drag.f)minF=Math.max(minF,T2[i-1].f+5);
-  if(i<L.length-1&&T2[i+1].f===drag.t)maxT=Math.min(maxT,T2[i+1].t-5);
   if(drag.mode==="m"){var len=drag.t-drag.f;if(f<minF){f=minF;t=f+len}if(t>maxT){t=maxT;f=t-len}}
   else{f=Math.max(minF,f);t=Math.min(maxT,t);if(drag.mode==="l"&&f>t-5)f=t-5;if(drag.mode==="r"&&t<f+5)t=f+5}
   L.splice(0,L.length);drag.snap.forEach(function(x){L.push(JSON.parse(JSON.stringify(x)))});
