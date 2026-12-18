@@ -3663,6 +3663,9 @@ const DAGSIDE_CSS = `
 .fsbar{display:flex;justify-content:space-between;align-items:center;gap:8px}.fsbar b{font-size:17px}
 .fso .tl{height:200px}.fso .bx{top:30px;height:110px;font-size:13px;padding:7px 9px}
 .fso .th2.half{border-left-style:dashed;opacity:.6}.fso .tmk{top:146px;font-size:12px}.fso .tmk.e{transform:translateX(-100%)}
+.fsbar .ch,.nud .ch{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;font-size:16px;margin:0 0 0 8px;touch-action:manipulation;box-sizing:border-box}
+.fsbar>span{display:flex;align-items:center}
+.fsin.kort .tl{height:140px}.fsin.kort .bx{top:24px;height:66px}.fsin.kort .tmk{top:96px}.fsin.kort .lg2{display:none}.fsin.kort .tlb{min-height:0;margin-top:4px}.fsin.kort .nud{margin-top:4px}
 .nud{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--mut)}
 .nb{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mut);padding:4px 2px}
 .nb.gap{justify-content:center;color:var(--acc)}
@@ -3769,8 +3772,8 @@ function tlHtml(){
 function fsHtml(){
   var rn=rotNå(),land=window.innerWidth>window.innerHeight,pl=(rn||land)?74:14;
   var st=rn?'width:100vh;height:100vw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg)':'width:100vw;height:100vh';
-  var h='<div class="fsin" style="position:absolute;left:0;top:0;overflow:hidden;display:flex;flex-direction:column;'+st+'">';
-  h+='<div class="fsbar" style="padding:'+((rn||land)?'12px 74px 8px '+pl+'px':'104px 14px 8px 14px')+'"><b>Tidslinje</b><span><span class="ch" data-fsz="-1">−</span><span class="ch" data-fsz="1">+</span>'+(land?'':'<span class="ch" data-fsr="1">'+(rn?'Rett opp':'Roter')+'</span>')+'<span class="ch" data-fsx="1">Lukk</span></span></div>';
+  var h='<div class="fsin'+((rn||land)?' kort':'')+'" style="position:absolute;left:0;top:0;overflow:hidden;display:flex;flex-direction:column;'+st+'">';
+  h+='<div class="fsbar" style="padding:'+((rn||land)?'64px 96px 8px '+(pl+22)+'px':'168px 14px 8px 14px')+'"><b>Tidslinje</b><span><span class="ch" data-fsz="-1">−</span><span class="ch" data-fsz="1">+</span>'+(land?'':'<span class="ch" data-fsr="1">'+(rn?'Rett opp':'Roter')+'</span>')+'<span class="ch" data-fsx="1">Lukk</span></span></div>';
   h+='<div style="flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 '+((rn||land)?74:14)+'px 24px '+pl+'px;min-height:0">'+tlHtml()+(sel>=0?'<div class="nud">Start <span class="ch" data-nudge="l-5">−5</span><span class="ch" data-nudge="l5">+5</span>Slutt <span class="ch" data-nudge="r-5">−5</span><span class="ch" data-nudge="r5">+5</span></div>':'')+'</div></div>';
   return h}
 function posTl(){
