@@ -1323,6 +1323,7 @@ function byggForsideHtml(c) {
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <style>
 ${OVERSIKT_CSS}
+.lenker{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px 16px 0}.lenker .pille{grid-column:auto;font-size:14px;padding:9px 14px}
 .stk{margin:12px 16px;background:#fff;border:2px solid #0a84ff;border-radius:18px;padding:14px}
 .stl{font-size:12px;font-weight:600;color:#0a84ff}.stt{font-size:28px;font-weight:700;margin:2px 0;color:#111}.sts{font-size:14px;color:#6c6c70;margin-bottom:12px}
 .stb{background:#0a84ff;color:#fff;border-radius:14px;padding:18px 10px;text-align:center;margin-bottom:8px;cursor:pointer}
@@ -1343,9 +1344,9 @@ ${c.test ? '<div class="testbanner">🧪 TESTMODUS – ekte data er ikke berørt
 ${c.stort ? `<div class="stk"><div class="stl">${esc(c.stort.etikett)}</div><div class="stt">${esc(c.stort.tittel)}</div><div class="sts">${esc(c.stort.sub)}</div>
 ${c.stort.knapper.map((k, i) => `<div class="stb${i ? " b2" : ""}" data-act="${k[0]}"><b>${esc(k[1])}</b><small>${esc(k[2])}</small></div>`).join("\n")}
 <div class="stav" data-act="${c.stort.avslutt[0]}">${esc(c.stort.avslutt[1])}</div></div>` : ""}
-<div class="nokkel">
+${c.tiles.length ? `<div class="nokkel">
 ${c.tiles.map(t => `  <div><b>${esc(t[0])}</b><span>${esc(t[1])}</span></div>`).join("\n")}
-</div>
+</div>` : ""}
 ${(c.grupper || [{ knapper: c.knapper }])
   .map(
     g => `${g.tittel ? `<h2>${esc(g.tittel)}</h2>` : ""}<div class="knapper">
@@ -1353,6 +1354,7 @@ ${g.knapper.map(k => `  <div class="knapp${k[3] ? " h" : ""}" data-act="${k[0]}"
 </div>`
   )
   .join("\n")}
+${c.lenker ? `<div class="lenker">${c.lenker.map(l => `<span class="pille" data-act="${l[0]}">${esc(l[1])}</span>`).join("")}</div>` : ""}
 <h2>${esc(c.tittelKort || "Siste registrerte dager · trykk for å endre")}</h2>
 ${kort || `<div class="bunn">${esc(c.tomTekst || "Ingen registreringer ennå. Stemple inn for å komme i gang.")}</div>`}
 <div id="toast" style="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#000c;color:#fff;padding:8px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none">Åpner …</div>
@@ -3187,20 +3189,34 @@ function forsideData(sted, innst) {
       [reg.slutt || "–", "ut"],
       [tidTekst(fordelt), "prosjekttid i dag"],
     ],
-    knapper: [
-      ["stempel", kanUt ? "Stemple ut …" : "Stemple inn …", kanUt ? "avslutter dagen" : "starter dagen", true],
-      ["bytt", "Start/bytt prosjekt …", ak ? puTekst(ak) : "ingen pågående", false],
-      ["notat", "Notat og bilder i dag", "tekst og bilder", false],
-      ["reg", "Registrering", "andre dager, prosjekter", false],
-      ["prosjekter", "Prosjekter", "nytt navn, ferdig, referanse", false],
-      ["prosjektmodus", "Prosjektmodus", "bare prosjekter, ett trykk", false],
-      ["sok", "Søk", "notater, bilder, kunder, steder", false],
-      ["ordre", "Ordrer", "kunder og bestillinger", false],
-      ["rapporter", "Rapporter", "prosjekt, logg, timeliste", false],
-      ...(synkAktiv(innst) && ventendeForslag().length ? [["forslag", `Forslag fra sjef (${ventendeForslag().length})`, "godkjenn eller avslå", true]] : []),
-      ["tidslinje", "Tidslinje", "importer og se oversikt", false],
-      ["innst", "Innstillinger", "mappe, visning, sikkerhetskopi", false],
+    grupper: [
+      {
+        tittel: "Daglig",
+        knapper: [
+          ["stempel", kanUt ? "Stemple ut …" : "Stemple inn …", kanUt ? "avslutter dagen" : "starter dagen", true],
+          ["prosjektmodus", "Prosjektmodus", "start og bytt prosjekt", false],
+          ["notat", "Notat og bilder i dag", "tekst og bilder", false],
+          ...(synkAktiv(innst) && ventendeForslag().length ? [["forslag", `Forslag fra sjef (${ventendeForslag().length})`, "godkjenn eller avslå", true]] : []),
+        ],
+      },
+      {
+        tittel: "Finn",
+        knapper: [
+          ["sok", "Søk", "notater, bilder, kunder", false],
+          ["ordre", "Ordrer", "kunder og bestillinger", false],
+        ],
+      },
+      {
+        tittel: "Mer",
+        knapper: [
+          ["prosjekter", "Prosjekter", "navn, ferdig, referanse", false],
+          ["reg", "Registrering", "andre dager", false],
+          ["rapporter", "Rapporter", "prosjekt, logg, timeliste", false],
+          ["tidslinje", "Tidslinje", "importer og se oversikt", false],
+        ],
+      },
     ],
+    lenker: [["innst", "⚙ Innstillinger"]],
     kort,
     stempelType: kanUt ? "ut" : "inn",
     test: TESTMODUS,
@@ -3247,9 +3263,6 @@ function prosjektmodusData(sted, innst) {
     .forEach(k => (m.dager[k].linjer || []).slice().reverse().forEach(l => leggTil(l.p, l.u)));
   const sistKnapper = kombo.slice(0, 4).map(x => ["pkombo", x.p, x.u || "uten kategori", false, x.p + "§" + x.u]);
   const alle = navn.map(n => ["pstart", n, minI[n] ? `${tidTekst(minI[n])} i dag` : "ikke i dag", false, n]);
-  alle.push(["pnytt", "Nytt prosjekt", "opprett og start", false]);
-  alle.push(["prosjekter", "Rediger prosjekter", "navn, ferdig, referanse", false]);
-  alle.push(["hjem", "Gå til startsiden", "stempling, søk, rapporter …", false]);
   const grupper = [];
   if (sistKnapper.length) grupper.push({ tittel: "Sist brukt · ett trykk starter", knapper: sistKnapper });
   grupper.push({ tittel: "Alle prosjekter", knapper: alle });
@@ -3257,11 +3270,12 @@ function prosjektmodusData(sted, innst) {
     sted: `Prosjekter · ${sted}`,
     stor: ak ? "Prosjekter" : "Ingen pågår",
     dato: fd.dato,
-    liten: "",
-    tiles: [
-      [tidTekst(sum), "prosjekttid i dag"],
-      [String(navn.length), "åpne prosjekter"],
-      [ak ? hm(new Date(ak.fra)) : "–", "pågår fra"],
+    liten: `${tidTekst(sum)} i dag · ${navn.length} åpne prosjekter`,
+    tiles: [],
+    lenker: [
+      ["pnytt", "＋ Nytt prosjekt"],
+      ["prosjekter", "Rediger"],
+      ["hjem", "Startside"],
     ],
     grupper,
     stort: ak
@@ -6501,13 +6515,26 @@ async function hovedløkke(innst) {
     // Alt unntatt denne oppstartsmenyen vises grafisk: valget kjøres i en åpen side, og forsiden vises når det er ferdig
     const vert = fn => (innst.enkelVisning ? fn() : medVert(innst, fn));
     const valg = [
-      ["Start uten tidslinje", async () => (await forsideVis(innst), true)],
-      ["Start i prosjektmodus", async () => (await prosjektModus(innst), true)],
-      ["Rapporter uten tidslinje", async () => (await vert(() => tidslinjeØkt(innst, null, true)), true)],
-      ["Velg tidslinje", async () => (await vert(() => tidslinjeØkt(innst)), true)],
+      ["Forsiden", async () => (await forsideVis(innst), true)],
+      ["Prosjektmodus", async () => (await prosjektModus(innst), true)],
+      [
+        "Tidslinje og rapporter …",
+        async () => {
+          const antLås = alleLåsOppføringer().length;
+          const u = [
+            ["Rapporter uten tidslinje", async () => (await vert(() => tidslinjeØkt(innst, null, true)), true)],
+            ["Velg tidslinje (importer og periode)", async () => (await vert(() => tidslinjeØkt(innst)), true)],
+          ];
+          if (antLås) u.push([`Innsendte perioder (${antLås})`, async () => (await vert(() => låstePerioderMeny(innst)), !innst.enkelVisning)]);
+          const b = new GAlert();
+          b.title = "Tidslinje og rapporter";
+          u.forEach(x => b.addAction(x[0]));
+          const w = await sheetMedAvbryt(b, u.length, "Tilbake");
+          if (w < 0) return false;
+          return await u[w][1]();
+        },
+      ],
     ];
-    const antLås = alleLåsOppføringer().length;
-    if (antLås) valg.push([`Innsendte perioder (${antLås})`, async () => (await vert(() => låstePerioderMeny(innst)), !innst.enkelVisning)]);
     if (synkAktiv(innst) && ventendeForslag().length) valg.push([`Forslag fra sjef (${ventendeForslag().length})`, async () => (await vert(() => forslagMeny(innst)), !innst.enkelVisning)]);
     if (påminnelseTekst(innst)) valg.push(["Har ikke jobbet denne perioden – skjul varsel", async () => (await hoppOverPåminnelse(innst), false)]);
     valg.push(["Innstillinger", async () => (await vert(() => redigerInnstillinger(innst, null)), !innst.enkelVisning)]);
