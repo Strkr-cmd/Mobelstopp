@@ -1324,7 +1324,7 @@ function byggForsideHtml(c) {
 <style>
 ${OVERSIKT_CSS}
 .stk{margin:12px 16px;background:#fff;border:2px solid #0a84ff;border-radius:18px;padding:14px}
-.stl{font-size:12px;font-weight:600;color:#0a84ff}.stt{font-size:28px;font-weight:700;margin:2px 0}.sts{font-size:14px;color:#6c6c70;margin-bottom:12px}
+.stl{font-size:12px;font-weight:600;color:#0a84ff}.stt{font-size:28px;font-weight:700;margin:2px 0;color:#111}.sts{font-size:14px;color:#6c6c70;margin-bottom:12px}
 .stb{background:#0a84ff;color:#fff;border-radius:14px;padding:18px 10px;text-align:center;margin-bottom:8px;cursor:pointer}
 .stb b{display:block;font-size:18px}.stb small{display:block;font-size:12px;opacity:.9;margin-top:2px}
 .stb.b2{background:#e5f0ff;color:#0a64d0}.stb:active,.stav:active{opacity:.6}
