@@ -361,7 +361,7 @@ function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!==und
 if(C.t)k.appendChild(el("h2","",C.t));
 if(C.m)k.appendChild(el("div","gm",C.m));
 var ins=[];
-C.f.forEach(function(f){var i=document.createElement("input");i.type=f.s?"password":"text";i.placeholder=f.ph||"";i.value=f.v||"";i.setAttribute("autocapitalize","none");i.setAttribute("autocorrect","off");k.appendChild(i);ins.push(i)});
+C.f.forEach(function(f){var i=document.createElement("input");i.type=f.s?"password":"text";i.placeholder=f.ph||"";i.value=f.v||"";i.setAttribute("autocapitalize",f.s?"none":"sentences");i.setAttribute("autocorrect","off");k.appendChild(i);ins.push(i)});
 var l=el("div","gl");k.appendChild(l);
 var fer=false,prev=document.documentElement.style.overflow;
 function ferdig(v){if(fer)return;fer=true;var f=ins.map(function(i){return i.value});o.remove();document.documentElement.style.overflow=prev;completion({v:v,f:f})}
@@ -3700,12 +3700,12 @@ function render(){
   // Prosjektnotater
   h+='<div class="kort2"><h3>Notater til prosjekt</h3>';
   N.forEach(function(n,i){
-    h+='<div class="pnotat"><select data-np="'+i+'">'+pNavn().map(function(p){return '<option'+(p===n.p?' selected':'')+'>'+esc(p)+'</option>'}).join("")+'</select><textarea data-nt="'+i+'" placeholder="Skriv notat om prosjektet …">'+esc(n.t)+'</textarea><div class="knapp2 r" data-nd="'+i+'" style="margin:0">'+(slettKlar==="n"+i?"Trykk igjen for å slette":"Slett notat")+'</div></div>';
+    h+='<div class="pnotat"><select data-np="'+i+'">'+pNavn().map(function(p){return '<option'+(p===n.p?' selected':'')+'>'+esc(p)+'</option>'}).join("")+'</select><textarea autocapitalize="sentences" data-nt="'+i+'" placeholder="Skriv notat om prosjektet …">'+esc(n.t)+'</textarea><div class="knapp2 r" data-nd="'+i+'" style="margin:0">'+(slettKlar==="n"+i?"Trykk igjen for å slette":"Slett notat")+'</div></div>';
   });
   h+='<div class="add2" data-nn="1">+ Notat</div><div class="lite">Prosjektnotater og bilder kan deles med sjef.</div></div>';
   // Privat
-  h+='<div class="kort2"><h3>Felles dagsnotat</h3><textarea id="fn" placeholder="Til dagen som helhet. Deles med sjef.">'+esc(FN)+'</textarea><div class="lite">Deles på prosjektene du har ført tid på denne dagen. Bilder merket «Felles» følger med.</div></div>';
-  h+='<div class="kort2"><h3>Privat dagsnotat</h3><textarea id="dn" placeholder="Bare for deg. Deles aldri. Bilder merket «Privat» hører hit.">'+esc(DN)+'</textarea></div>';
+  h+='<div class="kort2"><h3>Felles dagsnotat</h3><textarea autocapitalize="sentences" id="fn" placeholder="Til dagen som helhet. Deles med sjef.">'+esc(FN)+'</textarea><div class="lite">Deles på prosjektene du har ført tid på denne dagen. Bilder merket «Felles» følger med.</div></div>';
+  h+='<div class="kort2"><h3>Privat dagsnotat</h3><textarea autocapitalize="sentences" id="dn" placeholder="Bare for deg. Deles aldri. Bilder merket «Privat» hører hit.">'+esc(DN)+'</textarea></div>';
   h+='<div class="knapp2 r" data-sd="1">Slett dagen …</div>';
   document.getElementById("app").innerHTML=h;
   oppdaterSum();
@@ -3714,9 +3714,9 @@ function render(){
 function linjeEd(i){
   var l=L[i]||{p:sistP(),u:"",b:"",min:0};
   var h='<div class="ed"><label>Prosjekt</label>'+chips(pNavn(),l.p,"data-ep",'data-enyp="1"');
-  if(nyP)h+='<input type="text" id="nyp" placeholder="Navn på nytt prosjekt">';
+  if(nyP)h+='<input type="text" autocapitalize="sentences" id="nyp" placeholder="Navn på nytt prosjekt">';
   h+='<label>Underkategori</label>'+chips(underFor(l.p),l.u,"data-eu",'data-enyu="1"')+'<span class="ch'+(!l.u?' på':'')+'" data-eu="">Ingen</span>';
-  if(nyU)h+='<input type="text" id="nyu" placeholder="Ny underkategori, f.eks. Trekke">';
+  if(nyU)h+='<input type="text" autocapitalize="sentences" id="nyu" placeholder="Ny underkategori, f.eks. Trekke">';
   var T2=tider(),x=T2[i]||{f:0,t:0};
   if(i>0&&T2[i-1]){var pv=L[i-1],px=T2[i-1];h+='<div class="nb"><span>Forrige: '+esc(pv.p)+(pv.u?' · '+esc(pv.u):'')+'</span><span>'+(px.ca?'ca. ':'')+fmtT(px.f)+'–'+fmtT(px.t)+'</span></div>';
     if(x.f>px.t)h+='<div class="nb gap" data-gap="p">Ledig '+tt(x.f-px.t)+' før · trykk for å fylle</div>';else if(x.f<px.t)h+='<div class="nb gap" style="color:#ff453a">Overlapper forrige med '+tt(px.t-x.f)+'</div>'}
@@ -3726,7 +3726,7 @@ function linjeEd(i){
     h+='<div class="nb"><span>Neste: '+esc(nv.p)+(nv.u?' · '+esc(nv.u):'')+'</span><span>'+(nx.ca?'ca. ':'')+fmtT(nx.f)+'–'+fmtT(nx.t)+'</span></div>'}
   h+='<div class="sp"><div class="kn" data-st="-5">−</div><b>'+tt(l.min)+'</b><div class="kn" data-st="5">+</div></div>';
   h+='<div style="text-align:center"><span class="ch" data-st="15">+15 min</span><span class="ch" data-st="60">+1 t</span><span class="ch" data-st="-15">−15 min</span><span class="ch" data-rest="1">Fyll resten</span></div>';
-  h+='<label>Beskrivelse</label><input type="text" id="eb" value="'+esc(l.b||"")+'" placeholder="f.eks. sy trekk">';
+  h+='<label>Beskrivelse</label><input type="text" autocapitalize="sentences" id="eb" value="'+esc(l.b||"")+'" placeholder="f.eks. sy trekk">';
   h+='<div class="knapp2" data-ok="1">Ferdig</div>';
   if(i<L.length)h+='<div class="knapp2 r" data-ld="'+i+'">'+(slettKlar==="l"+i?"Trykk igjen for å slette":"Slett linjen")+'</div>';
   return h+'</div>';
@@ -3735,14 +3735,14 @@ function tegnArk(){
   var a=document.getElementById("ark"),h="";
   if(nb){
     h='<div class="ark"><h2><span>Nytt bilde</span><span style="color:var(--acc)" data-lukk="1">Lukk</span></h2><label class="lite">Hvem skal se bildet?</label>'+visChips(null,"","data-nbf","data-nbpv",nb.mode==="f",nb.mode==="p")+chips(pNavn(),nb.mode?"":nb.p,"data-nbp",'data-nbnyp="1"');
-    if(nb.nyp)h+='<input type="text" id="nbnyp" placeholder="Navn på nytt prosjekt" value="">';
+    if(nb.nyp)h+='<input type="text" autocapitalize="sentences" id="nbnyp" placeholder="Navn på nytt prosjekt" value="">';
     if(!nb.mode)h+='<label class="lite">Underkategori (valgfritt)</label>'+chips(underFor(nb.p),nb.u,"data-nbu")+'<span class="ch'+(!nb.u?' på':'')+'" data-nbu="">Ingen</span>';
     if(nb.antall)h+='<div class="lite" style="text-align:center;margin:4px 0 8px">'+nb.antall+' bilde'+(nb.antall>1?'r':'')+' lagt til. Ta flere, eller trykk Lukk.</div>';
     h+='<div class="knapp2" data-kam="kamera">Ta bilde</div><div class="knapp2" data-kam="bibl">Velg fra bibliotek</div><div class="lite" data-kamn="kamera" style="text-align:center;margin-top:10px;text-decoration:underline">Virker ikke kameraet? Bruk Scriptable-kameraet</div></div>';
   } else if(bOpen!==null&&B[bOpen]){
     var b=B[bOpen];
     h='<div class="ark"><h2><span>Bilde</span><span style="color:var(--acc)" data-lukk="1">Ferdig</span></h2><div class="stor" style="background-image:url('+(D.thumbs[b.id]?"'"+D.thumbs[b.id]+"'":"none")+')"></div>';
-    h+='<label class="lite" style="margin-top:8px">Kommentar (f.eks. forklar teknikken)</label><textarea id="bk" placeholder="Skriv kommentar til bildet …">'+esc(b.k||"")+'</textarea>';
+    h+='<label class="lite" style="margin-top:8px">Kommentar (f.eks. forklar teknikken)</label><textarea autocapitalize="sentences" id="bk" placeholder="Skriv kommentar til bildet …">'+esc(b.k||"")+'</textarea>';
     h+='<div class="knapp2" data-vis="1" style="margin:10px 0 6px">Vis i full størrelse</div><div class="knapp2" data-tegn="1" style="margin:0 0 10px">Tegn på bildet (pil, ring, penn)'+(b.t?' ✓':'')+'</div>';
     h+='<label class="lite">Hvem skal se bildet?</label>'+visChips(null,"","data-bf","data-bpv",!b.p&&b.f,!b.p&&!b.f)+chips(pNavn(),b.p,"data-bp");
     if(b.p)h+='<label class="lite">Underkategori</label>'+chips(underFor(b.p),b.u,"data-bu")+'<span class="ch'+(!b.u?' på':'')+'" data-bu="">Ingen</span>';
@@ -4678,7 +4678,7 @@ function liste(){
   return r;
 }
 function tegnListe(){
-  var h='<h1>Ordrer</h1><div class="rad3"><input type="text" id="oq" placeholder="Søk i kunde, adresse, tekst …" value="'+esc(Q)+'"></div>';
+  var h='<h1>Ordrer</h1><div class="rad3"><input type="text" autocapitalize="sentences" id="oq" placeholder="Søk i kunde, adresse, tekst …" value="'+esc(Q)+'"></div>';
   [["aktive","Aktive"],["alle","Alle"],["ferdig","Ferdige"]].forEach(function(f){h+='<span class="ch'+(F===f[0]?' på':'')+'" data-f="'+f[0]+'">'+f[1]+'</span>'});
   h+='<div class="knapp2" data-ny="1">+ Ny ordre</div><div id="lst">'+listeHtml()+'</div>';
   document.getElementById("app").innerHTML=h;
@@ -4697,12 +4697,12 @@ function listeHtml(){
   return h;
 }
 function felt(id,etikett,verdi,type,knapp){
-  return '<div class="felt"><label>'+etikett+'</label>'+(knapp?'<div class="m2">':'')+'<input type="'+(type||"text")+'" id="'+id+'" value="'+esc(verdi)+'" autocomplete="off">'+(knapp?'<span class="knapp2" data-k="'+knapp[0]+'">'+knapp[1]+'</span></div>':'')+'</div>';
+  return '<div class="felt"><label>'+etikett+'</label>'+(knapp?'<div class="m2">':'')+'<input type="'+(type||"text")+'" id="'+id+'" value="'+esc(verdi)+'" autocomplete="off"'+((type||"text")==="text"?' autocapitalize="sentences"':'')+'>'+(knapp?'<span class="knapp2" data-k="'+knapp[0]+'">'+knapp[1]+'</span></div>':'')+'</div>';
 }
 function tegnOrdre(){
   var h='<span class="tilb" data-tilbake="1">‹ Alle ordrer</span><h1>'+esc(O.kunde.navn||"Ny ordre")+'</h1>';
   h+='<div class="kort2"><h3>Kunde</h3>'+felt("kn","Navn",O.kunde.navn)+felt("kt","Telefon",O.kunde.tlf,"tel",["ring","Ring"])+felt("ke","E-post",O.kunde.epost,"email",["epost","Send"])+felt("ka","Adresse",O.kunde.adresse,"text",["kart","Kart"])+'</div>';
-  h+='<div class="kort2"><h3>Ordre</h3><div class="felt"><label>Beskrivelse</label><textarea id="ot" placeholder="Hva skal gjøres? Mål, stoff, farge …">'+esc(O.tekst)+'</textarea></div><div class="tidg"><div class="felt"><label>Ønsket ferdig</label><input type="date" id="of" value="'+esc(O.frist)+'"></div>'+felt("op","Pris / anslag",O.pris)+'</div>';
+  h+='<div class="kort2"><h3>Ordre</h3><div class="felt"><label>Beskrivelse</label><textarea autocapitalize="sentences" id="ot" placeholder="Hva skal gjøres? Mål, stoff, farge …">'+esc(O.tekst)+'</textarea></div><div class="tidg"><div class="felt"><label>Ønsket ferdig</label><input type="date" id="of" value="'+esc(O.frist)+'"></div>'+felt("op","Pris / anslag",O.pris)+'</div>';
   h+='<label class="lite">Status</label>';
   STATUS.forEach(function(s){h+='<span class="ch'+(O.status===s[0]?' på':'')+'" data-s="'+s[0]+'">'+s[1]+'</span>'});
   if(O.prosjekt)h+='<div class="lite">Prosjekt: '+esc(O.prosjekt)+'</div>';
@@ -4712,7 +4712,7 @@ function tegnOrdre(){
   O.bilder.forEach(function(b,i){h+='<div class="th" data-bi="'+i+'" style="background-image:'+(D.thumbs[b.id]?"url('"+D.thumbs[b.id]+"')":"none")+'">'+(b.k?'<i>✎</i>':'')+'<span>'+esc(b.k||"Bilde "+(i+1))+'</span></div>'});
   h+='<div class="th pl" data-nytt="1">+ Bilde</div></div></div>';
   h+='<div class="kort2"><h3>Notater</h3>';
-  O.notater.forEach(function(n,i){h+='<div class="pnotat"><textarea data-nt="'+i+'" placeholder="Notat">'+esc(n.t)+'</textarea><div class="knapp2 r" data-nd="'+i+'" style="margin:0">'+(slettKlar==="n"+i?"Trykk igjen for å slette":"Slett notat")+'</div></div>'});
+  O.notater.forEach(function(n,i){h+='<div class="pnotat"><textarea autocapitalize="sentences" data-nt="'+i+'" placeholder="Notat">'+esc(n.t)+'</textarea><div class="knapp2 r" data-nd="'+i+'" style="margin:0">'+(slettKlar==="n"+i?"Trykk igjen for å slette":"Slett notat")+'</div></div>'});
   h+='<div class="add2" data-nn="1">+ Notat</div></div>';
   h+='<div class="knapp2 r" data-slett="1">'+(slettKlar==="o"?"Trykk igjen for å slette ordren":"Slett ordren")+'</div>';
   document.getElementById("app").innerHTML=h;
@@ -4725,7 +4725,7 @@ function tegnArk(){
     var b=O.bilder[bOpen];
     h='<div class="ark"><h2><span>Bilde</span><span style="color:var(--acc)" data-lukk="1">Ferdig</span></h2><div class="stor" style="background-image:'+(D.thumbs[b.id]?"url('"+D.thumbs[b.id]+"')":"none")+'"></div>';
     h+='<div class="knapp2" data-vis="1" style="margin:0 0 6px">Vis i full størrelse</div><div class="knapp2" data-tegn="1" style="margin:0 0 10px">Tegn på bildet (pil, ring, penn)'+(b.t?' ✓':'')+'</div>';
-    h+='<label class="lite">Kommentar</label><textarea id="bk" placeholder="Kommentar til bildet …">'+esc(b.k||"")+'</textarea>';
+    h+='<label class="lite">Kommentar</label><textarea autocapitalize="sentences" id="bk" placeholder="Kommentar til bildet …">'+esc(b.k||"")+'</textarea>';
     h+='<div class="knapp2 r" data-bd="1">'+(slettKlar==="b"?"Trykk igjen for å slette":"Slett bilde")+'</div></div>';
   }
   a.innerHTML=h;
