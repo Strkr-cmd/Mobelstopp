@@ -1361,7 +1361,7 @@ ${kort || `<div class="bunn">${esc(c.tomTekst || "Ingen registreringer ennå. St
 <div id="toast" style="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#000c;color:#fff;padding:8px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none">Åpner …</div>
 <div class="bunn">Lukk med ✕ øverst til venstre for å avslutte</div>
 <script>
-${oversiktJs(c.y)}
+${oversiktJs(c.y)}${c.poll ? "\nsetInterval(function(){location.href='tidpaasted://oppdater?n=&y='+Math.max(0,Math.round(window.scrollY))+'&t='+Date.now()},30000);" : ""}
 </script>
 </body></html>`;
 }
@@ -2991,7 +2991,7 @@ async function autoProsjektPdf(navn, innst) {
   return mapper;
 }
 
-async function merkFerdig(navn) {
+async function merkFerdig(navn, stille) {
   const innst = lastInnst();
   let tekst = "";
   if (lastMan().aktiv && lastMan().aktiv.p === navn) {
@@ -3009,7 +3009,7 @@ async function merkFerdig(navn) {
   } catch (e) {
     tekst += `Rapporten kunne ikke lages automatisk (${e && e.message ? e.message : e}). Du kan lage den under «PDF-rapport» på prosjektet.`;
   }
-  await melding(`${navn} er ferdig`, tekst.trim());
+  if (!stille) await melding(`${navn} er ferdig`, tekst.trim());
 }
 
 // Navnet finnes fra før som ferdig: gjenåpne, eller start nytt (det gamle får datoene i navnet). true = fortsett
@@ -3031,12 +3031,23 @@ async function bekreftNyttNavn(navn) {
     lagreMan();
     return true;
   }
+  nyttMedSammeNavn(navn);
+  return true;
+}
+// Det ferdige prosjektet får datoene i navnet, og navnet er ledig til et nytt prosjekt
+function nyttMedSammeNavn(navn) {
+  const d = prosjektDatoer(navn);
+  const per = periodeTekst(d.start, d.slutt);
   const base = per ? `${navn} (${per})` : `${navn} (ferdig)`;
   let n2 = base;
   let i = 2;
   while (lastMan().prosjekter.some(y => y.navn === n2)) n2 = `${base} ${i++}`;
   byttProsjektNavn(navn, n2);
-  return true;
+  const m = lastMan();
+  if (!m.prosjekter.some(y => y.navn === navn)) {
+    m.prosjekter.push({ navn, sist: "", ref: "", under: [], fraSjef: true });
+    lagreMan();
+  }
 }
 
 async function prosjektValg(navn) {
@@ -3547,13 +3558,25 @@ function prosjektmodusData(sted, innst) {
     varsel: "",
   };
 }
+// Kalles av siden hvert halve minutt: synker hvis det er over 20 sekunder siden sist
+async function oppdaterSynk(innst) {
+  const sd = lastSynk();
+  if (!synkAktiv(innst) || Date.now() - (sd._poll || 0) < 20000) return;
+  sd._poll = Date.now();
+  await synkNå(innst);
+}
 async function prosjektModus(innst, wvIn) {
   const sted0 = await finnSted(innst, null);
   if (!sted0) return;
   const st = () => innst.sisteJobb || sted0;
   const kjør = async (type, n, wv) => {
     const sted = st();
-    if (type === "pstart") {
+    if (type === "oppdater") {
+      await oppdaterSynk(innst);
+      return;
+    }
+    if (type === "oppg") await oppgaveMeny(innst, n, sted);
+    else if (type === "pstart") {
       const u = await velgUnder(n);
       if (u === undefined) return;
       await byttProsjekt(sted, { prosjekt: { p: n, u }, spør: false, stille: true });
@@ -3589,9 +3612,9 @@ async function prosjektModus(innst, wvIn) {
     await synkHvisSkitten(innst);
   };
   await grafiskSide(
-    y => byggForsideHtml(Object.assign(prosjektmodusData(st(), innst), { y })),
+    y => byggForsideHtml(oppgaverTilGrupper(Object.assign(prosjektmodusData(st(), innst), { y, poll: true }))),
     kjør,
-    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, lastSynk().behandlet]),
+    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, lastSynk().behandlet, lastSynk().oppgaver, lastSynk().oppgStatus]),
     wvIn
   );
 }
@@ -5655,7 +5678,7 @@ let synkData = null;
 let synkSkitten = false;
 function lastSynk() {
   if (synkData) return synkData;
-  synkData = { sist: null, feil: null, hash: {}, sha: {}, forslag: [], notater: [], behandlet: {} };
+  synkData = { sist: null, feil: null, hash: {}, sha: {}, forslag: [], notater: [], behandlet: {}, oppgaver: [], oppgStatus: {} };
   try {
     if (fm.fileExists(SYNKFIL())) {
       const o = JSON.parse(fm.readString(SYNKFIL()));
@@ -5876,7 +5899,10 @@ async function hentFraSjef(innst) {
   };
   sd.forslag = await les("sjef/forslag.json");
   sd.notater = await les("sjef/notater.json");
-  slåSammenProsjekter(await les("sjef/prosjekter.json"));
+  const pl = await les("sjef/prosjekter.json");
+  await behandleProsjektHandlinger(pl);
+  slåSammenProsjekter(pl.filter(x => x && !x.handling));
+  sd.oppgaver = (await les("sjef/oppgaver.json")).filter(x => x && x.id);
   if (!fm.fileExists(SJEFBILDER())) fm.createDirectory(SJEFBILDER(), true);
   for (const n of sd.notater) {
     if (!n.bilde || !n.id) continue;
@@ -5886,6 +5912,91 @@ async function hentFraSjef(innst) {
       fm.write(mål, await ghHentBytes(innst, innst.synk.repo, `sjef/bilder/${n.id}.jpg`));
     } catch (e) {
       dbg("sjefbilde " + n.id + ": " + (e && e.message ? e.message : e));
+    }
+  }
+}
+// Handlinger fra sjefens nettside på prosjekter: ferdig, åpne igjen, start nytt med samme navn
+async function behandleProsjektHandlinger(liste) {
+  const sd = lastSynk();
+  for (const x of liste) {
+    if (!x || !x.id || !x.handling || !x.navn || sd.behandlet[x.id]) continue;
+    const p = lastMan().prosjekter.find(y => y.navn === x.navn);
+    try {
+      if (x.handling === "ferdig") {
+        if (p && !p.ferdig) await merkFerdig(x.navn, true);
+      } else if (x.handling === "åpne") {
+        if (p && p.ferdig) {
+          p.ferdig = false;
+          delete p.slutt;
+          lagreMan();
+        }
+      } else if (x.handling === "nytt") {
+        if (p && p.ferdig) nyttMedSammeNavn(x.navn);
+      }
+      sd.behandlet[x.id] = { status: "utført", tid: new Date().toISOString() };
+    } catch (e) {
+      dbg("prosjekthandling " + x.handling + ": " + (e && e.message ? e.message : e));
+    }
+  }
+}
+// Hemmelig ntfy-emne for push-varsler fra sjefen. Lages én gang og deles via ansatt/varsel.json i det private delte repoet.
+function ntfyEmne(innst) {
+  innst.synk = innst.synk || {};
+  if (!innst.synk.ntfy) {
+    const t = "abcdefghijklmnopqrstuvwxyz0123456789";
+    let s = "mobelstopp-";
+    for (let i = 0; i < 20; i++) s += t[Math.floor(Math.random() * t.length)];
+    innst.synk.ntfy = s;
+    lagreInnst(innst);
+  }
+  return innst.synk.ntfy;
+}
+const åpneOppgaver = () => lastSynk().oppgaver.filter(o => !lastSynk().oppgStatus[o.id]);
+function oppgaverTilGrupper(c) {
+  const ls = åpneOppgaver();
+  if (!ls.length) return c;
+  c.grupper = [{ tittel: `Oppgaver fra sjef (${ls.length})`, knapper: ls.map(o => ["oppg", o.p || "Oppgave", [o.u, o.tekst].filter(Boolean).join(" · ") || "trykk for å åpne", true, o.id]) }].concat(c.grupper || []);
+  return c;
+}
+async function oppgaveMeny(innst, id, sted) {
+  const o = lastSynk().oppgaver.find(x => x.id === id);
+  if (!o) return;
+  const a = new GAlert();
+  a.title = o.p ? `${o.p}${o.u ? " › " + o.u : ""}` : "Oppgave";
+  a.message = [o.tekst, o.frist ? "Frist: " + o.frist : "", o.av ? "Fra " + o.av : ""].filter(Boolean).join("\n");
+  if (o.p) a.addAction("Start prosjektet nå");
+  a.addAction("Merk som utført");
+  const v = await sheetMedAvbryt(a, o.p ? 2 : 1, "Lukk");
+  if (v < 0) return;
+  if (o.p && v === 0) {
+    await byttProsjekt(sted, { prosjekt: { p: o.p, u: o.u || "" }, spør: false, stille: true });
+    return;
+  }
+  lastSynk().oppgStatus[id] = { status: "utført", tid: new Date().toISOString() };
+  lagreSynkData();
+  synkSkitten = true;
+}
+async function varselInnstillinger(innst) {
+  const emne = ntfyEmne(innst);
+  const a = new GAlert();
+  a.title = "Varsel fra sjef (ntfy)";
+  a.message = `1. Installer appen «ntfy» (gratis).\n2. Trykk + og abonner på dette emnet (tjener ntfy.sh):\n\n${emne}\n\nNår sjefen tildeler deg et prosjekt eller en oppgave, får du push. Ikke del emnenavnet.`;
+  a.addAction("Kopier emnenavn");
+  a.addAction("Send testvarsel");
+  const v = await sheetMedAvbryt(a, 2, "Tilbake");
+  if (v === 0) {
+    Pasteboard.copy(emne);
+    await melding("Kopiert", "Emnenavnet er kopiert.");
+  } else if (v === 1) {
+    try {
+      const r = new Request("https://ntfy.sh/");
+      r.method = "POST";
+      r.headers = { "Content-Type": "application/json" };
+      r.body = JSON.stringify({ topic: emne, title: "Testvarsel", message: "Varsel fra Timeregistrering virker." });
+      await r.loadJSON();
+      await melding("Sendt", "Testvarselet er sendt. Kommer det ikke fram, sjekk abonnementet i ntfy.");
+    } catch (e) {
+      await melding("Feilet", String(e && e.message ? e.message : e));
     }
   }
 }
@@ -5977,6 +6088,8 @@ async function synkNåInn(innst) {
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/bilder.json", JSON.stringify(bilder, null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/prosjektnotater.json", JSON.stringify(byggProsjektNotater(innst), null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/svar.json", JSON.stringify(d.svar, null, 1), msg);
+    await skrivHvisEndret(innst, innst.synk.repo, "ansatt/oppgaver.json", JSON.stringify(sd.oppgStatus || {}, null, 1), msg);
+    await skrivHvisEndret(innst, innst.synk.repo, "ansatt/varsel.json", JSON.stringify({ ntfy: ntfyEmne(innst) }), msg);
     await synkOrdrer(innst);
     await synkPrivat(innst);
     sd.sist = new Date().toISOString();
@@ -6111,7 +6224,8 @@ async function synkInnstillinger(innst) {
     a.addAction("Synk nå");
     a.addAction("Gjenopprett fra privat repo …");
     a.addAction(`Del prosjektbilder og -notater med sjef: ${s.delBilder === false ? "av" : "på"} – trykk for å bytte`);
-    const v = await sheetMedAvbryt(a, 5, "Tilbake");
+    a.addAction("Varsel fra sjef (ntfy) …");
+    const v = await sheetMedAvbryt(a, 6, "Tilbake");
     if (v < 0) return;
     if (v === 0) {
       const b = new GAlert();
@@ -6144,7 +6258,7 @@ async function synkInnstillinger(innst) {
     else if (v === 4) {
       innst.synk = Object.assign({}, s, { delBilder: s.delBilder === false });
       lagreInnst(innst);
-    }
+    } else if (v === 5) await varselInnstillinger(innst);
   }
 }
 // ==== SYNK MED GITHUB SLUTT
@@ -7037,6 +7151,15 @@ async function forsideVis(innst, wvIn) {
   const dag0 = () => dagNøkkel(new Date());
   const kjør = async (type, nøk, wv) => {
     const sted = st();
+    if (type === "oppdater") {
+      await oppdaterSynk(innst);
+      return;
+    }
+    if (type === "oppg") {
+      await oppgaveMeny(innst, nøk, sted);
+      await synkHvisSkitten(innst);
+      return;
+    }
     if (type === "prosjektmodus") {
       await prosjektModus(innst, wv);
       return "ferdig";
@@ -7060,9 +7183,9 @@ async function forsideVis(innst, wvIn) {
     await synkHvisSkitten(innst);
   };
   await grafiskSide(
-    y => byggForsideHtml(Object.assign(forsideData(st(), innst), { y })),
+    y => byggForsideHtml(oppgaverTilGrupper(Object.assign(forsideData(st(), innst), { y, poll: true }))),
     kjør,
-    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, innst.enkelVisning, lastSynk().behandlet, lastSynk().notater.length]),
+    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, innst.enkelVisning, lastSynk().behandlet, lastSynk().notater.length, lastSynk().oppgaver, lastSynk().oppgStatus]),
     wvIn
   );
 }

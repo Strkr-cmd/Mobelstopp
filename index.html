@@ -62,7 +62,7 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:5px 6px;b
 const LS = "mobelstopp_sjef_v1";
 let cfg = null;
 try { cfg = JSON.parse(localStorage.getItem(LS) || "null"); } catch (e) {}
-const S = { linjer: {}, prosjekter: [], svar: {}, forslag: [], notater: [], sjefPros: [], bilderA: [], notaterA: [], rapport: null, valgt: null, timer: { dager: {}, aktiv: null, siste: [] }, visTimer: false, feil: "", laster: false, bilder: {} };
+const S = { linjer: {}, prosjekter: [], svar: {}, forslag: [], notater: [], sjefPros: [], bilderA: [], notaterA: [], rapport: null, valgt: null, timer: { dager: {}, aktiv: null, siste: [] }, visTimer: false, visOppg: false, oppgaver: [], oppgStatus: {}, varsel: null, info: "", feil: "", laster: false, bilder: {} };
 
 const $ = s => document.querySelector(s);
 const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -114,13 +114,15 @@ async function leggTil(sti, obj, msg) {
   }
 }
 
-async function last() {
-  S.laster = true; S.feil = ""; teg();
+async function last(stille) {
+  if (!stille) { S.laster = true; S.feil = ""; teg(); }
   try {
-    const [l, p, sv, f, n, sp, ba, na, tm] = await Promise.all([
+    const [l, p, sv, f, n, sp, ba, na, tm, op, os0, vs] = await Promise.all([
       les("ansatt/linjer.json", {}), les("ansatt/prosjekter.json", []), les("ansatt/svar.json", {}),
       les("sjef/forslag.json", []), les("sjef/notater.json", []), les("sjef/prosjekter.json", []), les("ansatt/bilder.json", []), les("ansatt/prosjektnotater.json", []), les("sjef/timer.json", { dager: {}, aktiv: null, siste: [] }),
+      les("sjef/oppgaver.json", []), les("ansatt/oppgaver.json", {}), les("ansatt/varsel.json", null),
     ]);
+    S.oppgaver = Array.isArray(op.data) ? op.data : []; S.oppgStatus = os0.data || {}; S.varsel = vs.data;
     S.timer = Object.assign({ dager: {}, aktiv: null, siste: [] }, tm.data || {});
     S.linjer = l.data || {}; S.prosjekter = p.data || []; S.svar = sv.data || {};
     S.ordrer = []; S.ordreSha = {};
@@ -133,7 +135,7 @@ async function last() {
       }
     } catch (e) {}
     S.forslag = f.data || []; S.notater = n.data || []; S.sjefPros = sp.data || []; S.bilderA = Array.isArray(ba.data) ? ba.data : []; S.notaterA = Array.isArray(na.data) ? na.data : [];
-  } catch (e) { S.feil = e.message || String(e); }
+  } catch (e) { if (!stille) S.feil = e.message || String(e); }
   S.laster = false; teg();
 }
 
@@ -179,17 +181,21 @@ function teg() {
   const v = $("#verktoy"), a = $("#app");
   $("#tittel").textContent = S.valgt ? S.valgt : "Prosjekter";
   if (!cfg) { v.innerHTML = ""; return innlogging(); }
-  v.innerHTML = (S.valgt ? "" : `<button class="lys liten" id="tim">${S.visTimer ? "Prosjekter" : "Mine timer"}</button> <button class="lys liten" id="ord">${S.visOrdrer ? "Prosjekter" : "Ordrer"}</button> `) + (S.valgt ? `<button class="lys liten" id="tilb">‹ ${S.rapport ? "Prosjekt" : "Alle"}</button> ` : "") + '<button class="lys liten" id="opp">↻</button> <button class="lys liten" id="ut">Logg ut</button>';
+  v.innerHTML = (S.valgt ? "" : `<button class="lys liten" id="opg">${S.visOppg ? "Prosjekter" : "Oppgaver"}</button> <button class="lys liten" id="tim">${S.visTimer ? "Prosjekter" : "Mine timer"}</button> <button class="lys liten" id="ord">${S.visOrdrer ? "Prosjekter" : "Ordrer"}</button> `) + (S.valgt ? `<button class="lys liten" id="tilb">‹ ${S.rapport ? "Prosjekt" : "Alle"}</button> ` : "") + '<button class="lys liten" id="opp">↻</button> <button class="lys liten" id="ut">Logg ut</button>';
   const tb = $("#tilb"); if (tb) tb.onclick = () => { if (S.rapport) S.rapport = null; else S.valgt = null; teg(); };
   $("#opp").onclick = last;
-  const tb2 = $("#tim"); if (tb2) tb2.onclick = () => { S.visTimer = !S.visTimer; S.visOrdrer = false; teg(); };
-  const ob = $("#ord"); if (ob) ob.onclick = () => { S.visOrdrer = !S.visOrdrer; S.visTimer = false; S.ordre = null; teg(); };
+  const og = $("#opg"); if (og) og.onclick = () => { S.visOppg = !S.visOppg; S.visTimer = false; S.visOrdrer = false; teg(); };
+  const tb2 = $("#tim"); if (tb2) tb2.onclick = () => { S.visTimer = !S.visTimer; S.visOrdrer = false; S.visOppg = false; teg(); };
+  const ob = $("#ord"); if (ob) ob.onclick = () => { S.visOrdrer = !S.visOrdrer; S.visTimer = false; S.visOppg = false; S.ordre = null; teg(); };
   $("#ut").onclick = () => { if (confirm("Logge ut? Tokenet fjernes fra denne nettleseren.")) { localStorage.removeItem(LS); cfg = null; teg(); } };
   let h = "";
   if (S.feil) h += `<div class="feil">${esc(S.feil)}</div>`;
+  if (S.info) h += `<div class="kort" style="background:#e6f6ea">${esc(S.info)} <button class="lys liten" id="infoX">OK</button></div>`;
   if (S.laster) h += '<div class="tom">Henter …</div>';
   a.innerHTML = h;
+  const ix = $("#infoX"); if (ix) ix.onclick = () => { S.info = ""; teg(); };
   if (S.laster) return;
+  if (!S.valgt && S.visOppg) { $("#tittel").textContent = "Oppgaver"; a.insertAdjacentHTML("beforeend", oppgaveSide()); bindOppgaver(); return; }
   if (!S.valgt && S.visTimer) { $("#tittel").textContent = "Mine timer"; a.insertAdjacentHTML("beforeend", timerSide()); bindTimer(); return; }
   if (!S.valgt && S.visOrdrer) { $("#tittel").textContent = "Ordrer"; a.insertAdjacentHTML("beforeend", S.ordre ? ordreForm() : ordreListe()); bindOrdre(); return; }
   if (S.valgt && S.rapport) a.insertAdjacentHTML("beforeend", rapportSide(S.valgt)); else if (S.valgt) a.insertAdjacentHTML("beforeend", prosjektSide(S.valgt)); else a.insertAdjacentHTML("beforeend", oversikt());
@@ -227,7 +233,7 @@ function oversikt() {
     const d = prosjektData(n);
     const ventende = S.forslag.filter(f => f.p === n && venter(f)).length;
     const meta = [...S.prosjekter, ...S.sjefPros].find(p => p.navn === n) || {};
-    h += `<div class="kort trykk" data-p="${esc(n)}"><div class="rad"><span class="stor">${esc(n)}${meta.ferdig ? '<span class="merke">ferdig</span>' : ""}</span><span class="stor">${fmt(d.tot)}</span></div>
+    h += `<div class="kort trykk" data-p="${esc(n)}"><div class="rad"><span class="stor">${esc(n)}${erFerdig(n) ? '<span class="merke">ferdig</span>' : ""}${ventHandlinger(n).length ? '<span class="merke m-venter">venter på appen</span>' : ""}</span><span class="stor">${fmt(d.tot)}</span></div>
       <div class="mu">${Object.keys(d.dager).length} dager${ventende ? ` · <span class="merke m-venter">${ventende} forslag venter</span>` : ""}</div></div>`;
   });
   return h;
@@ -236,7 +242,7 @@ function prosjektSide(navn) {
   const d = prosjektData(navn);
   const maks = Math.max(1, ...Object.values(d.under).map(x => x.min));
   let h = `<div class="kort"><div class="rad"><span class="stor">Totalt</span><span class="stor">${fmt(d.tot)}</span></div><div class="mu">${Object.keys(d.dager).length} dager med registrert tid</div>
-    <div style="margin-top:8px"><button class="lys" id="nyU">+ Ny underkategori</button> <button id="rapp">Rapport / skriv ut</button></div></div>`;
+    <div style="margin-top:8px"><button class="lys" id="nyU">+ Ny underkategori</button> <button id="rapp">Rapport / skriv ut</button> <button class="lys" id="oppgP">Tildel oppgave</button> <button class="lys" id="ferdigP">${erFerdig(navn) ? "Åpne igjen" : "Merk som ferdig"}</button></div>${ventHandlinger(navn).length ? '<div class="mu" style="margin-top:6px">Endring venter på at appen synker.</div>' : ""}</div>`;
   const pk = Object.keys(d.person);
   if (pk.length) {
     h += '<div class="kort"><b>Hvem har utført arbeidet</b>';
@@ -279,6 +285,8 @@ function bind() {
   if (sk) sk.oninput = () => { S.sok = sk.value; const tomt = !S.sok.trim(); if (tomt || !S._sokAktiv) { S._sokAktiv = !tomt; const pos = sk.selectionStart; teg(); const n = $("#sok"); n.focus(); n.setSelectionRange(pos, pos); } else { $("#sokres").innerHTML = sokTreff(S.sok); $$("#sokres [data-p]", e => (e.onclick = () => { S.valgt = e.dataset.p; S.sok = ""; S._sokAktiv = false; teg(); scrollTo(0, 0); })); } };
   if (S.sok && sk) $$("#sokres [data-p]", e => (e.onclick = () => { S.valgt = e.dataset.p; S.sok = ""; S._sokAktiv = false; teg(); scrollTo(0, 0); }));
   const nu = $("#nyU"); if (nu) nu.onclick = nyUnder;
+  const ob = $("#oppgP"); if (ob) ob.onclick = () => oppgaveDialog(S.valgt);
+  const fb = $("#ferdigP"); if (fb) fb.onclick = () => { const f = erFerdig(S.valgt); dialog(f ? "Åpne igjen?" : "Merk som ferdig?", `<div class="mu">${f ? "Prosjektet åpnes igjen i appen." : "Appen lager PDF-rapport og lagrer den, og prosjektet flyttes til ferdige."} Endringen skjer ved neste synk i appen.</div>`, async () => { await prosjektHandling(S.valgt, f ? "åpne" : "ferdig"); teg(); }, f ? "Åpne igjen" : "Merk ferdig"); };
   const nd = $("#nyDag"); if (nd) nd.onclick = () => dialog("Legg til dag", '<label>Dato</label><input type="date" id="d_dato">', v => { const d = $("#d_dato").value; if (!d) return false; nyLinje(d); return true; });
   $$("[data-endre]", e => (e.onclick = () => endreLinje(e.dataset.endre, e.dataset.dag)));
   $$("[data-slett]", e => (e.onclick = () => slettLinje(e.dataset.slett, e.dataset.dag)));
@@ -394,6 +402,15 @@ function nyttProsjekt() {
   dialog("Nytt prosjekt", '<label>Navn</label><input id="p_navn"><label>Første underkategori (valgfritt)</label><input id="p_u">', async () => {
     const navn = $("#p_navn").value.trim(); if (!navn) return false;
     const u = $("#p_u").value.trim();
+    if (prosjektNavn().some(x => x.toLowerCase() === navn.toLowerCase())) {
+      const ex = prosjektNavn().find(x => x.toLowerCase() === navn.toLowerCase());
+      if (!erFerdig(ex)) { S.valgt = ex; teg(); return true; }
+      $("#dlg").close();
+      dialog(`«${ex}» er ferdig`, "<div class='mu'>Vil du åpne det igjen, eller starte et nytt prosjekt med samme navn? Det gamle får datoene i navnet.</div><div class='knapper' style='margin-top:10px'><button class='lys' id='alt1'>Start nytt</button></div>",
+        async () => { await prosjektHandling(ex, "åpne"); S.valgt = ex; teg(); }, "Åpne det igjen");
+      $("#alt1").onclick = async () => { try { await prosjektHandling(ex, "nytt"); $("#dlg").close(); S.valgt = ex; teg(); } catch (e) { $("#dfeil").textContent = e.message || String(e); } };
+      return false;
+    }
     await leggTil("sjef/prosjekter.json", { navn, under: u ? [u] : [], av: av(), tid: new Date().toISOString() }, `nytt prosjekt ${navn}`);
     S.sjefPros.push({ navn, under: u ? [u] : [] }); S.valgt = navn; teg();
   });
@@ -697,6 +714,79 @@ function bindTimer() {
   const nl = $("[data-tl]"); if (nl) nl.onclick = () => linjeDialog(null, dag());
 }
 setInterval(() => { if (cfg && S.visTimer && !S.valgt && S.timer.aktiv && !document.querySelector("dialog[open]")) teg(); }, 60000);
+
+// ---------- Oppgaver / tildeling + varsel ----------
+// sjef/oppgaver.json skrives her. Ansatt svarer i ansatt/oppgaver.json ({id: {status:"utført"}}). Varsel går via ntfy.sh til emnet fra ansatt/varsel.json.
+const ferdigGrunn = navn => ((S.prosjekter.concat(S.sjefPros)).find(p => p.navn === navn && p.ferdig) ? true : false);
+const ventHandlinger = navn => S.sjefPros.filter(x => x.navn === navn && x.handling && !S.svar[x.id]);
+function erFerdig(navn) {
+  let f = !!(S.prosjekter.find(p => p.navn === navn) || {}).ferdig;
+  ventHandlinger(navn).forEach(x => { if (x.handling === "ferdig") f = true; else if (x.handling === "åpne" || x.handling === "nytt") f = false; });
+  return f;
+}
+async function prosjektHandling(navn, handling) {
+  const o = { id: nyId(), navn, handling, av: av(), tid: new Date().toISOString() };
+  await leggTil("sjef/prosjekter.json", o, `${handling} ${navn}`);
+  S.sjefPros.push(o);
+}
+async function sendVarsel(tittel, melding) {
+  const emne = S.varsel && S.varsel.ntfy;
+  if (!emne) return "Oppgaven er lagret, men varsel er ikke sendt: appen hos den ansatte har ikke satt opp varsel ennå.";
+  try {
+    const r = await fetch("https://ntfy.sh/", { method: "POST", body: JSON.stringify({ topic: emne, title: tittel, message: melding, priority: 4, tags: ["clipboard"] }) });
+    if (!r.ok) throw new Error("ntfy " + r.status);
+    return "Oppgaven er lagret og varsel er sendt.";
+  } catch (e) { return "Oppgaven er lagret, men varselet kunne ikke sendes (" + (e.message || e) + ")."; }
+}
+function oppgaveSide() {
+  let h = '<div class="rad"><span class="mu">Tildel prosjekter og oppgaver. Den ansatte får varsel.</span><button id="nyOppg">+ Tildel</button></div>';
+  const ls = S.oppgaver.slice().reverse();
+  if (!ls.length) h += '<div class="tom">Ingen oppgaver ennå.</div>';
+  ls.forEach(o => {
+    const st = S.oppgStatus[o.id];
+    h += `<div class="kort"><div class="rad"><span class="stor">${esc(o.p || "Oppgave")}${o.u ? " › " + esc(o.u) : ""}</span><span class="merke ${st ? "m-god" : "m-venter"}">${st ? "utført" : "åpen"}</span></div>
+      ${o.tekst ? `<div style="margin:6px 0">${esc(o.tekst)}</div>` : ""}<div class="mu">${o.frist ? "Frist " + esc(o.frist) + " · " : ""}${esc(String(o.tid || "").slice(0, 10))}</div>
+      <div style="margin-top:6px"><button class="rod liten" data-oslett="${esc(o.id)}">Fjern</button></div></div>`;
+  });
+  return h;
+}
+function oppgaveDialog(preP) {
+  const pn = prosjektNavn().filter(n => !erFerdig(n));
+  dialog("Tildel prosjekt eller oppgave", `<label>Prosjekt</label><select id="o_p"><option value="">(nytt prosjekt …)</option>${pn.map(n => `<option ${n === preP ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+    <input id="o_pn" placeholder="Navn på nytt prosjekt" style="display:none"><label>Underkategori (valgfritt)</label><input id="o_u" placeholder="f.eks. Montering"><label>Oppgave (valgfritt)</label><textarea id="o_t" rows="3" placeholder="Hva skal gjøres?"></textarea><label>Frist (valgfritt)</label><input type="date" id="o_f">`,
+    async () => {
+      const valgt = $("#o_p").value, p = valgt || $("#o_pn").value.trim(), u = $("#o_u").value.trim(), tekst = $("#o_t").value.trim(), frist = $("#o_f").value;
+      if (!p) throw new Error("Velg eller skriv et prosjekt");
+      if (!valgt && prosjektNavn().includes(p) && erFerdig(p)) throw new Error("«" + p + "» er ferdig. Åpne det igjen på prosjektsiden først.");
+      const eksisterer = prosjektNavn().includes(p);
+      if (!eksisterer || (u && !underkat(p).includes(u))) {
+        await leggTil("sjef/prosjekter.json", { navn: p, under: u ? [u] : [], av: av(), tid: new Date().toISOString() }, `nytt prosjekt ${p}`);
+        S.sjefPros.push({ navn: p, under: u ? [u] : [] });
+      }
+      const o = { id: nyId(), p, u, tekst, frist, av: av(), tid: new Date().toISOString() };
+      await leggTil("sjef/oppgaver.json", o, "ny oppgave");
+      S.oppgaver.push(o);
+      S.info = await sendVarsel(tekst ? "Ny oppgave fra " + av() : "Nytt prosjekt fra " + av(), `${p}${u ? " › " + u : ""}${tekst ? ": " + tekst : ""}${frist ? " (frist " + frist + ")" : ""}`);
+      teg();
+    }, "Send");
+  const vis = () => { $("#o_pn").style.display = $("#o_p").value ? "none" : "block"; };
+  $("#o_p").onchange = vis; vis();
+}
+function bindOppgaver() {
+  const n = $("#nyOppg"); if (n) n.onclick = () => oppgaveDialog();
+  document.querySelectorAll("[data-oslett]").forEach(e => (e.onclick = () => dialog("Fjerne oppgaven?", "<div class='mu'>Den fjernes også hos den ansatte ved neste synk.</div>", async () => {
+    for (let i = 0; i < 3; i++) {
+      const f = await les("sjef/oppgaver.json", []);
+      const ny = (f.data || []).filter(x => x.id !== e.dataset.oslett);
+      try { await skrivFil("sjef/oppgaver.json", kod(JSON.stringify(ny, null, 1)), f.sha, "fjern oppgave"); S.oppgaver = ny; break; } catch (er) { if (i === 2 || (er.status !== 409 && er.status !== 422)) throw er; }
+    }
+    teg();
+  }, "Fjern")));
+}
+// Hold siden oppdatert: hent stille hvert 40. sekund og når fanen blir synlig, men ikke mens noe redigeres
+function trengerPause() { const a = document.activeElement; return document.querySelector("dialog[open]") || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); }
+setInterval(() => { if (cfg && !document.hidden && !S.laster && !trengerPause()) last(true); }, 40000);
+document.addEventListener("visibilitychange", () => { if (cfg && !document.hidden && !trengerPause()) last(true); });
 
 if (cfg) last(); else teg();
 </script>
