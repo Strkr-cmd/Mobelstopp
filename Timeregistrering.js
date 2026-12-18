@@ -2788,6 +2788,62 @@ async function dagMenyGammel(sted, nøk) {
   }
 }
 
+// Gir et prosjekt nytt navn overalt: timelinjer, prosjektliste, aktivt/siste, notater, bilder, ordrer og lagrede forslag.
+// Låste (innsendte) perioder er egne kopier og røres ikke. Synk sender det nye navnet til sjefens side.
+function byttProsjektNavn(gammel, ny) {
+  const r = { gammel, linjer: 0, notater: 0, bilder: 0, ordrer: 0 };
+  const m = lastMan();
+  Object.keys(m.dager).forEach(k =>
+    (m.dager[k].linjer || []).forEach(li => {
+      if (li.p === gammel) {
+        li.p = ny;
+        r.linjer++;
+      }
+    })
+  );
+  m.prosjekter.forEach(x => {
+    if (x.navn === gammel) x.navn = ny;
+  });
+  if (m.aktiv && m.aktiv.p === gammel) m.aktiv.p = ny;
+  if (m.siste && m.siste.p === gammel) m.siste.p = ny;
+  lagreMan();
+  const n = lastNotater();
+  Object.keys(n).forEach(k => {
+    (n[k].bilder || []).forEach(b => {
+      if (b && b.p === gammel) {
+        b.p = ny;
+        r.bilder++;
+      }
+    });
+    (n[k].pnotater || []).forEach(t => {
+      if (t && t.p === gammel) {
+        t.p = ny;
+        r.notater++;
+      }
+    });
+  });
+  lagreNotater();
+  const o = lastOrdrer();
+  o.ordrer.forEach(x => {
+    if (x.prosjekt === gammel) {
+      x.prosjekt = ny;
+      x.endret = Date.now();
+      r.ordrer++;
+    }
+  });
+  if (r.ordrer) lagreOrdreFil();
+  const sd = lastSynk();
+  (sd.forslag || []).forEach(f => {
+    if (f && f.p === gammel) f.p = ny;
+  });
+  (sd.notater || []).forEach(f => {
+    if (f && f.p === gammel) f.p = ny;
+  });
+  lagreSynkData();
+  dbg(`prosjekt «${gammel}» → «${ny}»: ${r.linjer} linjer, ${r.notater} notater, ${r.bilder} bilder, ${r.ordrer} ordre`);
+  return r;
+}
+
 // Prosjekter: ferdig/aktiv, referanse (kunde/nr), nytt navn
 async function prosjekterMeny() {
   for (;;) {
@@ -2820,12 +2876,12 @@ async function prosjekterMeny() {
       if ((await t.present()) === 0) {
         const tekst = t.textFieldValue(0).trim();
         if (w === 1) x.ref = tekst;
-        else if (tekst && tekst !== x.navn && !l.some(y => y.navn === tekst)) {
-          const m = lastMan();
-          Object.keys(m.dager).forEach(k => (m.dager[k].linjer || []).forEach(li => { if (li.p === x.navn) li.p = tekst; }));
-          if (m.aktiv && m.aktiv.p === x.navn) m.aktiv.p = tekst;
-          if (m.siste && m.siste.p === x.navn) m.siste.p = tekst;
-          x.navn = tekst;
+        else if (tekst && tekst !== x.navn) {
+          if (l.some(y => y.navn === tekst)) await melding("Navnet finnes allerede", `Det finnes allerede et prosjekt som heter «${tekst}».`);
+          else {
+            const r = byttProsjektNavn(x.navn, tekst);
+            await melding("Navn endret", `«${r.gammel}» heter nå «${tekst}».\n\nOppdatert: ${r.linjer} timelinjer, ${r.notater} notater, ${r.bilder} bilder, ${r.ordrer} ordre.\nInnsendte (låste) perioder beholder det gamle navnet.`);
+          }
         }
         lagreMan();
       }
