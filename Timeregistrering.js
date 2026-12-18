@@ -1323,6 +1323,12 @@ function byggForsideHtml(c) {
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <style>
 ${OVERSIKT_CSS}
+.stk{margin:12px 16px;background:#fff;border:2px solid #0a84ff;border-radius:18px;padding:14px}
+.stl{font-size:12px;font-weight:600;color:#0a84ff}.stt{font-size:28px;font-weight:700;margin:2px 0}.sts{font-size:14px;color:#6c6c70;margin-bottom:12px}
+.stb{background:#0a84ff;color:#fff;border-radius:14px;padding:18px 10px;text-align:center;margin-bottom:8px;cursor:pointer}
+.stb b{display:block;font-size:18px}.stb small{display:block;font-size:12px;opacity:.9;margin-top:2px}
+.stb.b2{background:#e5f0ff;color:#0a64d0}.stb:active,.stav:active{opacity:.6}
+.stav{background:#f2f2f7;color:#6c6c70;border-radius:12px;padding:11px;text-align:center;font-size:14px;cursor:pointer}
 .testbanner{background:#ff9500;color:#000;text-align:center;font-weight:600;font-size:13px;padding:6px 8px;position:sticky;top:0;z-index:5}
 </style></head><body>
 ${c.test ? '<div class="testbanner">🧪 TESTMODUS – ekte data er ikke berørt</div>' : ""}
@@ -1334,12 +1340,19 @@ ${c.test ? '<div class="testbanner">🧪 TESTMODUS – ekte data er ikke berørt
   ${c.sist ? `<div class="periode">${esc(c.sist)}</div>` : ""}
   ${c.varsel ? `<div class="periode dataadv">${esc(c.varsel)}</div>` : ""}
 </div>
+${c.stort ? `<div class="stk"><div class="stl">${esc(c.stort.etikett)}</div><div class="stt">${esc(c.stort.tittel)}</div><div class="sts">${esc(c.stort.sub)}</div>
+${c.stort.knapper.map((k, i) => `<div class="stb${i ? " b2" : ""}" data-act="${k[0]}"><b>${esc(k[1])}</b><small>${esc(k[2])}</small></div>`).join("\n")}
+<div class="stav" data-act="${c.stort.avslutt[0]}">${esc(c.stort.avslutt[1])}</div></div>` : ""}
 <div class="nokkel">
 ${c.tiles.map(t => `  <div><b>${esc(t[0])}</b><span>${esc(t[1])}</span></div>`).join("\n")}
 </div>
-<div class="knapper">
-${c.knapper.map(k => `  <div class="knapp${k[3] ? " h" : ""}" data-act="${k[0]}"${k[4] ? ` data-n="${esc(k[4])}"` : ""}>${esc(k[1])}<small>${esc(k[2])}</small></div>`).join("\n")}
-</div>
+${(c.grupper || [{ knapper: c.knapper }])
+  .map(
+    g => `${g.tittel ? `<h2>${esc(g.tittel)}</h2>` : ""}<div class="knapper">
+${g.knapper.map(k => `  <div class="knapp${k[3] ? " h" : ""}" data-act="${k[0]}"${k[4] ? ` data-n="${esc(k[4])}"` : ""}>${esc(k[1])}<small>${esc(k[2])}</small></div>`).join("\n")}
+</div>`
+  )
+  .join("\n")}
 <h2>${esc(c.tittelKort || "Siste registrerte dager · trykk for å endre")}</h2>
 ${kort || `<div class="bunn">${esc(c.tomTekst || "Ingen registreringer ennå. Stemple inn for å komme i gang.")}</div>`}
 <div id="toast" style="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#000c;color:#fff;padding:8px 14px;border-radius:999px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none">Åpner …</div>
@@ -3219,26 +3232,50 @@ function prosjektmodusData(sted, innst) {
   const akMin = ak ? Math.max(0, Math.round((+nå - ak.fra) / MIN)) : 0;
   const sum = Object.keys(minI).reduce((t, k) => t + minI[k], 0) + akMin;
   const fd = forsideData(sted, innst);
-  const knapper = [];
-  if (ak) knapper.push(["pstopp", "Avslutt pågående", `${puTekst(ak)} · ${tidTekst(akMin)}`, false]);
-  navn.forEach(n => {
-    const er = ak && ak.p === n;
-    knapper.push(["pstart", n, er ? `pågår siden ${hm(new Date(ak.fra))}${ak.u ? " · " + ak.u : ""}` : minI[n] ? `${tidTekst(minI[n])} i dag` : "ikke i dag", !!er, n]);
-  });
-  knapper.push(["pnytt", "Nytt prosjekt", "opprett og start", false]);
-  knapper.push(["prosjekter", "Rediger prosjekter", "navn, ferdig, referanse", false]);
-  knapper.push(["hjem", "Gå til startsiden", "stempling, søk, rapporter …", false]);
+  // Sist brukte kombinasjoner prosjekt + kategori, nyeste først (ikke den som pågår nå)
+  const kombo = [];
+  const leggTil = (p, u) => {
+    u = u || "";
+    if (!p || !åpne.includes(p) || (ak && ak.p === p && (ak.u || "") === u)) return;
+    if (!kombo.some(x => x.p === p && x.u === u)) kombo.push({ p, u });
+  };
+  if (m.siste) leggTil(m.siste.p, m.siste.u);
+  Object.keys(m.dager)
+    .filter(k => k.startsWith(sted + "|"))
+    .sort()
+    .reverse()
+    .forEach(k => (m.dager[k].linjer || []).slice().reverse().forEach(l => leggTil(l.p, l.u)));
+  const sistKnapper = kombo.slice(0, 4).map(x => ["pkombo", x.p, x.u || "uten kategori", false, x.p + "§" + x.u]);
+  const alle = navn.map(n => ["pstart", n, minI[n] ? `${tidTekst(minI[n])} i dag` : "ikke i dag", false, n]);
+  alle.push(["pnytt", "Nytt prosjekt", "opprett og start", false]);
+  alle.push(["prosjekter", "Rediger prosjekter", "navn, ferdig, referanse", false]);
+  alle.push(["hjem", "Gå til startsiden", "stempling, søk, rapporter …", false]);
+  const grupper = [];
+  if (sistKnapper.length) grupper.push({ tittel: "Sist brukt · ett trykk starter", knapper: sistKnapper });
+  grupper.push({ tittel: "Alle prosjekter", knapper: alle });
   return {
     sted: `Prosjekter · ${sted}`,
-    stor: ak ? ak.p : "Ingen pågår",
-    dato: ak ? `${ak.u ? ak.u + " · " : ""}siden ${hm(new Date(ak.fra))}` : fd.dato,
+    stor: ak ? "Prosjekter" : "Ingen pågår",
+    dato: fd.dato,
     liten: "",
     tiles: [
       [tidTekst(sum), "prosjekttid i dag"],
       [String(navn.length), "åpne prosjekter"],
       [ak ? hm(new Date(ak.fra)) : "–", "pågår fra"],
     ],
-    knapper,
+    grupper,
+    stort: ak
+      ? {
+          etikett: `Pågår nå · ${tidTekst(akMin)}`,
+          tittel: ak.p,
+          sub: `${ak.u ? ak.u + " · " : ""}siden ${hm(new Date(ak.fra))}`,
+          knapper: [
+            ["pbytt", "Bytt kategori", "starter fra nå"],
+            ["pbyttkl", "Bytt kategori med klokkeslett", "velg tid, f.eks. 11:30"],
+          ],
+          avslutt: ["pstopp", "Avslutt pågående"],
+        }
+      : null,
     kort: fd.kort.filter(k => k.nøk === nøk0),
     tittelKort: "I dag · trykk for å endre",
     tomTekst: "Ingen timer ført i dag ennå. Trykk et prosjekt for å starte.",
@@ -3257,6 +3294,15 @@ async function prosjektModus(innst, wvIn) {
       const u = await velgUnder(n);
       if (u === undefined) return;
       await byttProsjekt(sted, { prosjekt: { p: n, u }, spør: false, stille: true });
+    } else if (type === "pbytt" || type === "pbyttkl") {
+      const ak = lastMan().aktiv;
+      if (ak) {
+        const u = await velgUnder(ak.p);
+        if (u !== undefined) await byttProsjekt(sted, { prosjekt: { p: ak.p, u }, spør: type === "pbyttkl", stille: true });
+      }
+    } else if (type === "pkombo") {
+      const [p, u] = String(n).split("§");
+      await byttProsjekt(sted, { prosjekt: { p, u: u || "" }, spør: false, stille: true });
     } else if (type === "pstopp") await byttProsjekt(sted, { prosjekt: null, spør: false, stille: true });
     else if (type === "pnytt") {
       const t = new GAlert();
