@@ -3741,15 +3741,24 @@ function mat(i){var x=tider()[i];if(!x||!L[i])return;L[i].fra=fmtT(x.f);L[i].til
 function grense(i,T2){var o=T2[i],lo=0,hi=1439,bf=-1,bt=1e9;T2.forEach(function(x,j){if(j===i)return;
   if(x.f<o.f&&x.f>bf){bf=x.f;lo=Math.max(lo,x.f+5)}
   if(x.t>o.t&&x.t<bt){bt=x.t;hi=Math.min(hi,x.t-5)}});
-  var lp=lunsjPos();if(lp&&!lp.auto){if(lp.t<=o.f)lo=Math.max(lo,lp.t);else if(lp.f>=o.t)hi=Math.min(hi,lp.f)}
+  var lp=lunsjPos();if(lp){if(lp.t<=o.f)lo=Math.max(lo,lp.t);else if(lp.f>=o.t)hi=Math.min(hi,lp.f)}
   return {lo:lo,hi:hi}}
-function ovl(){var T2=tider().slice().sort(function(a,b){return a.f-b.f}),e=0,s=0;T2.forEach(function(x){if(x.f<e)s+=Math.min(e,x.t)-x.f;e=Math.max(e,x.t)});return s}
+function ovl(){var T2=tider().slice();var lq=lunsjPos();if(lq)T2.push({f:lq.f,t:lq.t});T2.sort(function(a,b){return a.f-b.f}),e=0,s=0;T2.forEach(function(x){if(x.f<e)s+=Math.min(e,x.t)-x.f;e=Math.max(e,x.t)});return s}
 function ovlTekst(){var o=ovl(),h="";if(o>0)h+='<span class="ch" data-fixo="1" style="color:#ff453a">Overlapp '+tt(o)+' · Fjern</span>';
   var a=tilMin(effStart()),b=tilMin(effSlutt()),sm=0;L.forEach(function(l){sm+=l.min||0});
   if(a!==null&&b!==null&&b>a){var dag=b-a-(effLunsj()||0);if(sm>dag+4)h+='<span style="color:#ff453a;font-size:12px">Linjer '+tt(sm)+' &gt; dagen '+tt(dag)+'</span>'}return h}
 function fiksOvl(){var idx=L.map(function(_,i){return i});for(var k=0;k<L.length;k++)mat(k);
   idx.sort(function(a,b){return tilMin(L[a].fra)-tilMin(L[b].fra)});var e=0;
-  idx.forEach(function(i){var l=L[i],f=tilMin(l.fra),t=tilMin(l.til);if(f<e)f=e;if(t<f)t=f;l.fra=fmtT(f);l.til=fmtT(t);l.min=t-f;e=Math.max(e,t)})}
+  idx.forEach(function(i){var l=L[i],f=tilMin(l.fra),t=tilMin(l.til);if(f<e)f=e;if(t<f)t=f;l.fra=fmtT(f);l.til=fmtT(t);l.min=t-f;e=Math.max(e,t)});
+  var lq=lunsjPos();if(!lq)return;if(lq.auto){T.lunsjFra=fmtT(lq.f)}
+  var ny=[];L.forEach(function(l){var f=tilMin(l.fra),t=tilMin(l.til);
+    if(t<=lq.f||f>=lq.t)return;
+    if(f<lq.f&&t>lq.t){var c=JSON.parse(JSON.stringify(l));c.fra=fmtT(lq.t);c.til=fmtT(t);c.min=t-lq.t;ny.push(c);l.til=fmtT(lq.f);l.min=lq.f-f}
+    else if(f<lq.f){l.til=fmtT(lq.f);l.min=lq.f-f}
+    else if(t>lq.t){l.fra=fmtT(lq.t);l.min=t-lq.t}
+    else{l.min=0}});
+  ny.forEach(function(c){L.push(c)});
+  for(var q=L.length-1;q>=0;q--)if(!(L[q].min>0))L.splice(q,1)}
 function settTid(i,f,t){var T2=tider(),old=T2[i];if(!old)return;
   var g=grense(i,T2);f=Math.max(f,g.lo);t=Math.min(t,g.hi);if(t<f+5)return;
   for(var k=0;k<L.length;k++)mat(k);var T3=tider();
@@ -4021,9 +4030,12 @@ document.addEventListener("pointerdown",function(e){
   try{b.setPointerCapture(e.pointerId)}catch(_){}
 });
 function applyDrag(dm){
-  if(drag.lun){var f0=drag.f,t0=drag.t;if(drag.mode==="l")f0+=dm;else if(drag.mode==="r")t0+=dm;else{f0+=dm;t0+=dm}
+  if(drag.lun){var f0=drag.f,t0=drag.t,llo=0,lhi=1439;
+    tider().forEach(function(x){if(x.t<=drag.f)llo=Math.max(llo,x.t);else if(x.f>=drag.t)lhi=Math.min(lhi,x.f)});if(drag.mode==="l")f0+=dm;else if(drag.mode==="r")t0+=dm;else{f0+=dm;t0+=dm}
     if(drag.mode==="m"){var ln=drag.t-drag.f;if(f0<0){f0=0;t0=ln}if(t0>1439){t0=1439;f0=t0-ln}}
     else{if(drag.mode==="l"&&f0>t0-5)f0=t0-5;if(drag.mode==="r"&&t0<f0+5)t0=f0+5}
+    if(f0<llo){if(drag.mode==="m")t0+=llo-f0;f0=llo}if(t0>lhi){if(drag.mode==="m")f0-=t0-lhi;t0=lhi}
+    if(t0<f0+5||f0<llo)return;
     setLunsj(f0,t0);if(drag.moved===undefined){render();lagre()}else posTl();return}
   var i=drag.i,T2=drag.T2,f=drag.f,t=drag.t,minF=0,maxT=1439;
   if(drag.mode==="l")f+=dm;else if(drag.mode==="r")t+=dm;else{f+=dm;t+=dm}
