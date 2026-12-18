@@ -3769,9 +3769,9 @@ function tlHtml(){
 function fsHtml(){
   var rn=rotNå(),land=window.innerWidth>window.innerHeight,pl=(rn||land)?74:14;
   var st=rn?'width:100vh;height:100vw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg)':'width:100vw;height:100vh';
-  var h='<div class="fsin" style="position:absolute;left:0;top:0;overflow:auto;'+st+'">';
-  h+='<div class="fsbar" style="padding:'+((rn||land)?'12px 14px 8px '+pl+'px':'54px 14px 8px 14px')+'"><b>Tidslinje</b><span><span class="ch" data-fsz="-1">−</span><span class="ch" data-fsz="1">+</span>'+(land?'':'<span class="ch" data-fsr="1">'+(rn?'Rett opp':'Roter')+'</span>')+'<span class="ch" data-fsx="1">Lukk</span></span></div>';
-  h+='<div style="padding:0 14px 0 '+pl+'px">'+tlHtml()+(sel>=0?'<div class="nud">Start <span class="ch" data-nudge="l-5">−5</span><span class="ch" data-nudge="l5">+5</span>Slutt <span class="ch" data-nudge="r-5">−5</span><span class="ch" data-nudge="r5">+5</span></div>':'')+'</div></div>';
+  var h='<div class="fsin" style="position:absolute;left:0;top:0;overflow:hidden;display:flex;flex-direction:column;'+st+'">';
+  h+='<div class="fsbar" style="padding:'+((rn||land)?'12px 74px 8px '+pl+'px':'104px 14px 8px 14px')+'"><b>Tidslinje</b><span><span class="ch" data-fsz="-1">−</span><span class="ch" data-fsz="1">+</span>'+(land?'':'<span class="ch" data-fsr="1">'+(rn?'Rett opp':'Roter')+'</span>')+'<span class="ch" data-fsx="1">Lukk</span></span></div>';
+  h+='<div style="flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 '+((rn||land)?74:14)+'px 24px '+pl+'px;min-height:0">'+tlHtml()+(sel>=0?'<div class="nud">Start <span class="ch" data-nudge="l-5">−5</span><span class="ch" data-nudge="l5">+5</span>Slutt <span class="ch" data-nudge="r-5">−5</span><span class="ch" data-nudge="r5">+5</span></div>':'')+'</div></div>';
   return h}
 function posTl(){
   var px=curPx(),R=tlRange(),T2=tider();
