@@ -62,7 +62,7 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:5px 6px;b
 const LS = "mobelstopp_sjef_v1";
 let cfg = null;
 try { cfg = JSON.parse(localStorage.getItem(LS) || "null"); } catch (e) {}
-const S = { linjer: {}, prosjekter: [], svar: {}, forslag: [], notater: [], sjefPros: [], bilderA: [], notaterA: [], rapport: null, valgt: null, feil: "", laster: false, bilder: {} };
+const S = { linjer: {}, prosjekter: [], svar: {}, forslag: [], notater: [], sjefPros: [], bilderA: [], notaterA: [], rapport: null, valgt: null, timer: { dager: {}, aktiv: null, siste: [] }, visTimer: false, feil: "", laster: false, bilder: {} };
 
 const $ = s => document.querySelector(s);
 const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -117,10 +117,11 @@ async function leggTil(sti, obj, msg) {
 async function last() {
   S.laster = true; S.feil = ""; teg();
   try {
-    const [l, p, sv, f, n, sp, ba, na] = await Promise.all([
+    const [l, p, sv, f, n, sp, ba, na, tm] = await Promise.all([
       les("ansatt/linjer.json", {}), les("ansatt/prosjekter.json", []), les("ansatt/svar.json", {}),
-      les("sjef/forslag.json", []), les("sjef/notater.json", []), les("sjef/prosjekter.json", []), les("ansatt/bilder.json", []), les("ansatt/prosjektnotater.json", []),
+      les("sjef/forslag.json", []), les("sjef/notater.json", []), les("sjef/prosjekter.json", []), les("ansatt/bilder.json", []), les("ansatt/prosjektnotater.json", []), les("sjef/timer.json", { dager: {}, aktiv: null, siste: [] }),
     ]);
+    S.timer = Object.assign({ dager: {}, aktiv: null, siste: [] }, tm.data || {});
     S.linjer = l.data || {}; S.prosjekter = p.data || []; S.svar = sv.data || {};
     S.ordrer = []; S.ordreSha = {};
     try {
@@ -141,13 +142,13 @@ function prosjektNavn() {
   const n = new Set();
   S.prosjekter.forEach(p => n.add(p.navn));
   S.sjefPros.forEach(p => n.add(p.navn));
-  Object.values(S.linjer).forEach(ls => ls.forEach(l => n.add(l.p)));
+  Object.values(alleLinjer()).forEach(ls => ls.forEach(l => n.add(l.p)));
   return [...n].sort((a, b) => a.localeCompare(b, "nb"));
 }
 function underkat(navn) {
   const u = new Set();
   [...S.prosjekter, ...S.sjefPros].filter(p => p.navn === navn).forEach(p => (p.under || []).forEach(x => u.add(x)));
-  Object.values(S.linjer).forEach(ls => ls.filter(l => l.p === navn && l.u).forEach(l => u.add(l.u)));
+  Object.values(alleLinjer()).forEach(ls => ls.filter(l => l.p === navn && l.u).forEach(l => u.add(l.u)));
   return [...u].sort((a, b) => a.localeCompare(b, "nb"));
 }
 const venter = f => !S.svar[f.id];
@@ -156,10 +157,11 @@ function prosjektData(navn, fra, til) {
   let tot = 0;
   const under = {};
   const person = {};
-  Object.keys(S.linjer).sort().forEach(d => {
+  const AL = alleLinjer();
+  Object.keys(AL).sort().forEach(d => {
     if (fra && d < fra) return;
     if (til && d > til) return;
-    S.linjer[d].filter(l => l.p === navn).forEach(l => {
+    AL[d].filter(l => l.p === navn).forEach(l => {
       (dager[d] = dager[d] || []).push(l);
       tot += l.min;
       const pn = (person[l.av || "Ukjent"] = person[l.av || "Ukjent"] || { min: 0, under: {} });
@@ -177,16 +179,18 @@ function teg() {
   const v = $("#verktoy"), a = $("#app");
   $("#tittel").textContent = S.valgt ? S.valgt : "Prosjekter";
   if (!cfg) { v.innerHTML = ""; return innlogging(); }
-  v.innerHTML = (S.valgt ? "" : `<button class="lys liten" id="ord">${S.visOrdrer ? "Prosjekter" : "Ordrer"}</button> `) + (S.valgt ? `<button class="lys liten" id="tilb">‹ ${S.rapport ? "Prosjekt" : "Alle"}</button> ` : "") + '<button class="lys liten" id="opp">↻</button> <button class="lys liten" id="ut">Logg ut</button>';
+  v.innerHTML = (S.valgt ? "" : `<button class="lys liten" id="tim">${S.visTimer ? "Prosjekter" : "Mine timer"}</button> <button class="lys liten" id="ord">${S.visOrdrer ? "Prosjekter" : "Ordrer"}</button> `) + (S.valgt ? `<button class="lys liten" id="tilb">‹ ${S.rapport ? "Prosjekt" : "Alle"}</button> ` : "") + '<button class="lys liten" id="opp">↻</button> <button class="lys liten" id="ut">Logg ut</button>';
   const tb = $("#tilb"); if (tb) tb.onclick = () => { if (S.rapport) S.rapport = null; else S.valgt = null; teg(); };
   $("#opp").onclick = last;
-  const ob = $("#ord"); if (ob) ob.onclick = () => { S.visOrdrer = !S.visOrdrer; S.ordre = null; teg(); };
+  const tb2 = $("#tim"); if (tb2) tb2.onclick = () => { S.visTimer = !S.visTimer; S.visOrdrer = false; teg(); };
+  const ob = $("#ord"); if (ob) ob.onclick = () => { S.visOrdrer = !S.visOrdrer; S.visTimer = false; S.ordre = null; teg(); };
   $("#ut").onclick = () => { if (confirm("Logge ut? Tokenet fjernes fra denne nettleseren.")) { localStorage.removeItem(LS); cfg = null; teg(); } };
   let h = "";
   if (S.feil) h += `<div class="feil">${esc(S.feil)}</div>`;
   if (S.laster) h += '<div class="tom">Henter …</div>';
   a.innerHTML = h;
   if (S.laster) return;
+  if (!S.valgt && S.visTimer) { $("#tittel").textContent = "Mine timer"; a.insertAdjacentHTML("beforeend", timerSide()); bindTimer(); return; }
   if (!S.valgt && S.visOrdrer) { $("#tittel").textContent = "Ordrer"; a.insertAdjacentHTML("beforeend", S.ordre ? ordreForm() : ordreListe()); bindOrdre(); return; }
   if (S.valgt && S.rapport) a.insertAdjacentHTML("beforeend", rapportSide(S.valgt)); else if (S.valgt) a.insertAdjacentHTML("beforeend", prosjektSide(S.valgt)); else a.insertAdjacentHTML("beforeend", oversikt());
   bind();
@@ -198,9 +202,9 @@ function sokTreff(q) {
   const rader = {};
   const har = t => { const l = String(t || "").toLowerCase(); return tk.every(k => l.indexOf(k) >= 0); };
   const ny = (dag, p, t) => { const k = dag + "|" + p; (rader[k] = rader[k] || { dag, p, t: [], min: 0 }).t.push(t); return rader[k]; };
-  Object.keys(S.linjer).forEach(dag => S.linjer[dag].forEach(l => {
+  (AL0 => Object.keys(AL0).forEach(dag => AL0[dag].forEach(l => {
     if (har([dag, l.p, l.u, l.b, l.av].join(" "))) { const r = ny(dag, l.p, ""); r.t.pop(); r.min += l.min || 0; if (l.b || l.u) r.t.push((l.u ? l.u + ": " : "") + (l.b || "")); }
-  }));
+  })))(alleLinjer());
   S.notaterA.forEach(n => { if (har([n.dag, n.p, n.tekst].join(" "))) ny(n.dag, n.p, n.tekst); });
   S.notater.forEach(n => { if (har([n.dag, n.p, n.tekst].join(" "))) ny(n.dag, n.p, "Sjef: " + n.tekst); });
   S.bilderA.forEach(b => { if (har([b.dag, b.p, b.u, b.k].join(" "))) ny(b.dag, b.p, b.k ? "Bilde: " + b.k : "Bilde"); });
@@ -255,7 +259,7 @@ function prosjektSide(navn) {
       h += `<div class="linje"><div>${esc(l.u || "Uten underkategori")} · ${fmt(l.min)}${l.b ? ' <span class="mu">· ' + esc(l.b) + "</span>" : ""}<span class="person">${esc(l.av || "Ukjent")}</span>
         ${l.var != null ? `<span class="merke m-god">justert, var ${fmt(l.var)}</span>` : ""}${l.sjef ? '<span class="merke">lagt til av sjef</span>' : ""}
         ${fs.map(f => `<span class="merke m-venter">${f.type === "slett" ? "sletting venter" : fmt(f.fra) + " → " + fmt(f.til) + " venter"}</span>`).join("")}</div>
-        <div style="white-space:nowrap"><button class="lys liten" data-endre="${esc(l.id)}" data-dag="${dg}">Endre</button> <button class="rod liten" data-slett="${esc(l.id)}" data-dag="${dg}">Slett</button></div></div>`;
+        <div style="white-space:nowrap">${l.egen ? '<span class="mu">dine timer</span>' : `<button class="lys liten" data-endre="${esc(l.id)}" data-dag="${dg}">Endre</button> <button class="rod liten" data-slett="${esc(l.id)}" data-dag="${dg}">Slett</button>`}</div></div>`;
     });
     S.forslag.filter(f => f.p === navn && f.dag === dg && f.type === "ny" && venter(f)).forEach(f => { h += `<div class="linje"><div>${esc(f.u || "Uten underkategori")} · ${fmt(f.til)} <span class="merke m-venter">ny linje venter</span></div></div>`; });
     S.forslag.filter(f => f.p === navn && f.dag === dg && S.svar[f.id] && S.svar[f.id].status === "avslått").forEach(f => { h += `<div class="mu">Avslått forslag: ${f.type === "ny" ? "ny linje" : f.type === "slett" ? "sletting" : fmt(f.fra) + " → " + fmt(f.til)}</div>`; });
@@ -573,6 +577,126 @@ function bindOrdre() {
     } catch (e) { feil(e.message || String(e)); }
   };
 }
+
+// ---------- Mine timer (sjefens egen stempling) ----------
+// Fil: sjef/timer.json = { dager: { "YYYY-MM-DD": [ {id,p,u,b,min,fra,til,av} ] }, aktiv: {p,u,fra(ISO)} | null, siste: [{p,u}] }
+// Skrives bare av sjefen. Vises som egne linjer i prosjektene (ikke forslag, ingen godkjenning).
+const T0 = () => ({ dager: {}, aktiv: null, siste: [] });
+const dKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const hm = d => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+const tmin = s => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || "")); return m ? +m[1] * 60 + +m[2] : null; };
+const fT = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+function alleLinjer() {
+  const o = {};
+  Object.keys(S.linjer).forEach(d => (o[d] = S.linjer[d].slice()));
+  Object.keys(S.timer.dager).forEach(d => (o[d] = (o[d] || []).concat(S.timer.dager[d].map(l => Object.assign({}, l, { egen: true, av: l.av || cfg.navn })))));
+  return o;
+}
+async function endreTimer(mut) {
+  for (let i = 0; i < 3; i++) {
+    const f = await les("sjef/timer.json", T0());
+    const d = Object.assign(T0(), f.data || {});
+    d.dager = d.dager || {}; d.siste = d.siste || [];
+    mut(d);
+    try { await skrivFil("sjef/timer.json", kod(JSON.stringify(d, null, 1)), f.sha, "sjef timer"); S.timer = d; return; }
+    catch (e) { if (i === 2 || (e.status !== 409 && e.status !== 422)) throw e; }
+  }
+}
+// Legger en periode (Date-objekter) inn som linjer, delt per dag. Linjer som overlapper kuttes, bare ledig tid brukes.
+function leggPeriode(d, p, u, fra, til) {
+  let a = new Date(fra);
+  while (a < til) {
+    const slutt = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 1);
+    const b = til < slutt ? til : slutt;
+    const dag = dKey(a), fm = a.getHours() * 60 + a.getMinutes();
+    const tm = b === slutt ? 1440 : b.getHours() * 60 + b.getMinutes();
+    if (tm > fm) settInn(d, dag, p, u, fm, tm);
+    a = slutt;
+  }
+}
+function settInn(d, dag, p, u, f, t, b) {
+  const ls = (d.dager[dag] = d.dager[dag] || []);
+  let biter = [[f, t]];
+  ls.forEach(l => { const lf = tmin(l.fra), lt = tmin(l.til); if (lf === null || lt === null) return;
+    biter = biter.flatMap(([x, y]) => (y <= lf || x >= lt ? [[x, y]] : [[x, Math.min(y, lf)], [Math.max(x, lt), y]].filter(z => z[1] > z[0]))); });
+  biter.forEach(([x, y]) => { if (y - x >= 1) ls.push({ id: nyId(), p, u: u || "", b: b || "", min: y - x, fra: fT(x), til: fT(Math.min(y, 1439)), av: cfg.navn }); });
+  ls.sort((a, b2) => tmin(a.fra) - tmin(b2.fra));
+}
+function sisteKombo(d, p, u) { d.siste = [{ p, u: u || "" }].concat(d.siste.filter(x => !(x.p === p && x.u === (u || "")))).slice(0, 8); }
+function stempleStart(p, u, tid) { return endreTimer(d => {
+  if (d.aktiv) leggPeriode(d, d.aktiv.p, d.aktiv.u, new Date(d.aktiv.fra), tid);
+  d.aktiv = { p, u: u || "", fra: tid.toISOString() }; sisteKombo(d, p, u); }); }
+function stempleSlutt(tid) { return endreTimer(d => { if (d.aktiv) { leggPeriode(d, d.aktiv.p, d.aktiv.u, new Date(d.aktiv.fra), tid); d.aktiv = null; } }); }
+const tidIdag = hmStr => { const m = tmin(hmStr); if (m === null) throw new Error("Skriv klokkeslett som 08:30"); const n = new Date(); const t = new Date(n.getFullYear(), n.getMonth(), n.getDate(), Math.floor(m / 60), m % 60); if (t > n) throw new Error("Klokkeslettet er fram i tid"); return t; };
+function timerSide() {
+  const T = S.timer, a = T.aktiv, now = new Date();
+  let h = "";
+  if (a) {
+    const min = Math.max(0, Math.round((now - new Date(a.fra)) / 60000));
+    h += `<div class="kort" style="border-left:5px solid var(--bl)"><div class="mu">Pågår nå · siden ${hm(new Date(a.fra))}</div><div class="stor" style="font-size:20px;margin:4px 0">${esc(a.p)}${a.u ? " › " + esc(a.u) : ""}</div><div class="stor">${fmt(min)}</div>
+      <div class="knapper" style="margin-top:10px"><button data-tb="1">Bytt kategori</button><button class="lys" data-tb="2">Bytt med klokkeslett</button><button class="rod" data-tb="3">Avslutt</button></div></div>`;
+  } else h += '<div class="kort"><b>Ingenting pågår</b></div>';
+  const kombo = T.siste.slice(0, 4);
+  h += '<div class="kort"><b>Start</b>';
+  if (kombo.length) h += '<div class="mu" style="margin:6px 0 4px">Sist brukt</div>' + kombo.map((k, i) => `<button class="lys" style="margin:0 6px 6px 0" data-ts="${i}">${esc(k.p)}${k.u ? " › " + esc(k.u) : ""}</button>`).join("");
+  h += '<div style="margin-top:6px"><button class="lys" data-tny="1">Velg annet prosjekt …</button></div></div>';
+  const dag = S.tDag || dKey(now);
+  const ls = (T.dager[dag] || []).slice();
+  const sum = ls.reduce((t, l) => t + l.min, 0) + (a && dKey(new Date(a.fra)) === dag ? Math.round((now - new Date(a.fra)) / 60000) : 0);
+  h += `<div class="kort"><div class="rad"><button class="lys liten" data-td="-1">‹</button><b>${dato(dag)}</b><button class="lys liten" data-td="1">›</button></div><div class="rad" style="margin:6px 0"><span class="mu">Sum for dagen</span><b>${fmt(sum)}</b></div>`;
+  if (!ls.length) h += '<div class="mu">Ingen registrerte linjer.</div>';
+  ls.forEach(l => { h += `<div class="linje"><div><b>${esc(l.fra)}–${esc(l.til)}</b> · ${fmt(l.min)}<br>${esc(l.p)}${l.u ? " › " + esc(l.u) : ""}${l.b ? ` <span class="mu">· ${esc(l.b)}</span>` : ""}</div><div style="white-space:nowrap"><button class="lys liten" data-te="${esc(l.id)}">Endre</button> <button class="rod liten" data-tx="${esc(l.id)}">Slett</button></div></div>`; });
+  h += '<div style="margin-top:8px"><button class="lys liten" data-tl="1">+ Legg til linje</button></div></div>';
+  return h;
+}
+function velgProsjekt(tittel, ok, med) {
+  const pn = prosjektNavn().filter(n => !([...S.prosjekter, ...S.sjefPros].find(p => p.navn === n) || {}).ferdig);
+  dialog(tittel, `<label>Prosjekt</label>${valgListe("v_p", pn, pn[0])}<label>Underkategori</label><select id="v_u"></select><label>…eller ny underkategori</label><input id="v_u2">${med ? '<label>Klokkeslett (tomt = nå)</label><input type="time" id="v_t">' : ""}`,
+    async () => { const p = $("#v_p").value, u = $("#v_u2").value.trim() || $("#v_u").value; await ok(p, u, $("#v_t") ? $("#v_t").value : ""); }, "Start");
+  const fyll = () => { const u = underkat($("#v_p").value); $("#v_u").innerHTML = ["", ...u].map(x => `<option>${esc(x)}</option>`).join(""); };
+  $("#v_p").onchange = fyll; fyll();
+}
+function linjeDialog(l, dag) {
+  const ny = !l;
+  const pn = prosjektNavn();
+  dialog(ny ? `Ny linje · ${dato(dag)}` : "Endre linje", `<label>Prosjekt</label>${valgListe("v_p", pn, l ? l.p : pn[0])}<label>Underkategori</label><select id="v_u"></select><label>…eller ny</label><input id="v_u2">
+    <div class="rad" style="gap:10px"><div style="flex:1"><label>Fra</label><input type="time" id="v_f" value="${l ? l.fra : ""}"></div><div style="flex:1"><label>Til</label><input type="time" id="v_t" value="${l ? l.til : ""}"></div></div><label>Beskrivelse</label><input id="v_b" value="${esc(l ? l.b : "")}">`,
+    async () => {
+      const f = tmin($("#v_f").value), t = tmin($("#v_t").value);
+      if (f === null || t === null || t <= f) throw new Error("Fyll ut Fra og Til (Til etter Fra)");
+      const p = $("#v_p").value, u = $("#v_u2").value.trim() || $("#v_u").value, b = $("#v_b").value.trim();
+      const over = (S.timer.dager[dag] || []).find(x => x.id !== (l && l.id) && tmin(x.fra) < t && tmin(x.til) > f);
+      if (over) throw new Error(`Overlapper ${over.fra}–${over.til} (${over.p}). Endre den først.`);
+      await endreTimer(d => {
+        const ls = (d.dager[dag] = d.dager[dag] || []);
+        const x = l && ls.find(y => y.id === l.id);
+        if (x) Object.assign(x, { p, u, b, min: t - f, fra: fT(f), til: fT(t) });
+        else ls.push({ id: nyId(), p, u, b, min: t - f, fra: fT(f), til: fT(t), av: cfg.navn });
+        ls.sort((a, c) => tmin(a.fra) - tmin(c.fra)); sisteKombo(d, p, u);
+      });
+    }, "Lagre");
+  const fyll = () => { const u = underkat($("#v_p").value); $("#v_u").innerHTML = ["", ...u].map(x => `<option ${l && l.u === x ? "selected" : ""}>${esc(x)}</option>`).join(""); };
+  $("#v_p").onchange = fyll; fyll();
+}
+function bindTimer() {
+  const $$ = (s, f) => document.querySelectorAll(s).forEach(f);
+  const kjor = async f => { try { S.feil = ""; await f(); } catch (e) { S.feil = e.message || String(e); } teg(); };
+  $$("[data-ts]", e => (e.onclick = () => { const k = S.timer.siste[+e.dataset.ts]; kjor(() => stempleStart(k.p, k.u, new Date())); }));
+  $$("[data-tny]", e => (e.onclick = () => velgProsjekt("Start prosjekt", async (p, u, t) => { await stempleStart(p, u, t ? tidIdag(t) : new Date()); teg(); }, true)));
+  $$("[data-tb]", e => (e.onclick = () => {
+    const a = S.timer.aktiv; if (!a) return; const m = e.dataset.tb;
+    if (m === "3") return dialog("Avslutt", '<label>Klokkeslett (tomt = nå)</label><input type="time" id="v_t">', async () => { await stempleSlutt($("#v_t").value ? tidIdag($("#v_t").value) : new Date()); teg(); }, "Avslutt");
+    const u = underkat(a.p).filter(x => x !== a.u);
+    dialog(m === "1" ? "Bytt kategori" : "Bytt kategori med klokkeslett", `<label>Underkategori i ${esc(a.p)}</label><select id="v_u">${["", ...u].map(x => `<option>${esc(x)}</option>`).join("")}</select><label>…eller ny</label><input id="v_u2">${m === "2" ? '<label>Klokkeslett</label><input type="time" id="v_t">' : ""}`,
+      async () => { const nu = $("#v_u2").value.trim() || $("#v_u").value; await stempleStart(a.p, nu, m === "2" ? tidIdag($("#v_t").value) : new Date()); teg(); }, "Bytt");
+  }));
+  $$("[data-td]", e => (e.onclick = () => { const d = S.tDag ? new Date(S.tDag + "T12:00") : new Date(); d.setDate(d.getDate() + +e.dataset.td); S.tDag = dKey(d); teg(); }));
+  const dag = () => S.tDag || dKey(new Date());
+  $$("[data-te]", e => (e.onclick = () => linjeDialog(S.timer.dager[dag()].find(l => l.id === e.dataset.te), dag())));
+  $$("[data-tx]", e => (e.onclick = () => dialog("Slette linjen?", "", async () => { await endreTimer(d => { d.dager[dag()] = (d.dager[dag()] || []).filter(l => l.id !== e.dataset.tx); }); teg(); }, "Slett")));
+  const nl = $("[data-tl]"); if (nl) nl.onclick = () => linjeDialog(null, dag());
+}
+setInterval(() => { if (cfg && S.visTimer && !S.valgt && S.timer.aktiv && !document.querySelector("dialog[open]")) teg(); }, 60000);
 
 if (cfg) last(); else teg();
 </script>
