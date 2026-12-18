@@ -3738,7 +3738,19 @@ function tider(){var c=tilMin(effStart());if(c===null)c=0;var r=[];L.forEach(fun
   if(lf!==null&&lt!==null&&lt>lf){f=lf;t=lt;ca=false}else{f=c;t=c+l.min;ca=true}
   r.push({f:f,t:t,ca:ca});c=t});return r}
 function mat(i){var x=tider()[i];if(!x||!L[i])return;L[i].fra=fmtT(x.f);L[i].til=fmtT(x.t)}
-function settTid(i,f,t){var T2=tider(),old=T2[i];if(!old)return;mat(i);
+function grense(i,T2){var o=T2[i],lo=0,hi=1439;T2.forEach(function(x,j){if(j===i)return;
+  var adjP=j===i-1&&x.t===o.f,adjN=j===i+1&&x.f===o.t;if(adjP||adjN)return;
+  if(x.t<=o.f)lo=Math.max(lo,x.t);else if(x.f>=o.t)hi=Math.min(hi,x.f)});return {lo:lo,hi:hi}}
+function ovl(){var T2=tider().slice().sort(function(a,b){return a.f-b.f}),e=0,s=0;T2.forEach(function(x){if(x.f<e)s+=Math.min(e,x.t)-x.f;e=Math.max(e,x.t)});return s}
+function ovlTekst(){var o=ovl(),h="";if(o>0)h+='<span class="ch" data-fixo="1" style="color:#ff453a">Overlapp '+tt(o)+' · Fjern</span>';
+  var a=tilMin(effStart()),b=tilMin(effSlutt()),sm=0;L.forEach(function(l){sm+=l.min||0});
+  if(a!==null&&b!==null&&b>a){var dag=b-a-(effLunsj()||0);if(sm>dag+4)h+='<span style="color:#ff453a;font-size:12px">Linjer '+tt(sm)+' &gt; dagen '+tt(dag)+'</span>'}return h}
+function fiksOvl(){var idx=L.map(function(_,i){return i});for(var k=0;k<L.length;k++)mat(k);
+  idx.sort(function(a,b){return tilMin(L[a].fra)-tilMin(L[b].fra)});var e=0;
+  idx.forEach(function(i){var l=L[i],f=tilMin(l.fra),t=tilMin(l.til);if(f<e)f=e;if(t<f)t=f;l.fra=fmtT(f);l.til=fmtT(t);l.min=t-f;e=Math.max(e,t)})}
+function settTid(i,f,t){var T2=tider(),old=T2[i];if(!old)return;
+  var g=grense(i,T2);f=Math.max(f,g.lo);t=Math.min(t,g.hi);if(t<f+5)return;
+  for(var k=0;k<L.length;k++)mat(k);
   if(i>0&&T2[i-1].t===old.f&&f!==old.f){mat(i-1);var p=L[i-1];p.til=fmtT(f);p.min=Math.max(0,f-tilMin(p.fra))}
   if(i<L.length-1&&T2[i+1].f===old.t&&t!==old.t){mat(i+1);var n=L[i+1];n.fra=fmtT(t);n.min=Math.max(0,tilMin(n.til)-t)}
   L[i].fra=fmtT(f);L[i].til=fmtT(t);L[i].min=Math.max(0,t-f)}
@@ -3763,9 +3775,9 @@ function setLunsj(f,t){f=Math.max(0,f);t=Math.min(1439,t);if(t<f+5)t=f+5;T.lunsj
 function tlTekst(){
   if(sel===-2){var lp=lunsjPos();if(!lp)return '<span style="color:var(--mut)">Ingen lunsj. Velg lengde under Tider.</span>';
     return '<span><i style="background:#8e8e93"></i>Lunsj · <b>'+fmtT(lp.f)+'–'+fmtT(lp.t)+'</b> · '+tt(lp.t-lp.f)+(lp.auto?' (foreslått plass)':'')+'</span>'}
-  if(sel<0||!L[sel])return '<span style="color:var(--mut)">Trykk en periode for å velge den. Dra i tomt område for å bla.</span>';
+  if(sel<0||!L[sel])return '<span style="color:var(--mut)">Trykk en periode for å velge den. Dra i tomt område for å bla.</span>'+ovlTekst();
   var x=tider()[sel],l=L[sel];
-  return '<span><i style="background:'+farge(l.p)+'"></i>'+esc(l.p)+(l.u?' › '+esc(l.u):'')+' · <b>'+fmtT(x.f)+'–'+fmtT(x.t)+'</b> · '+tt(x.t-x.f)+'</span><span class="ch" data-tled="1">Rediger</span>'}
+  return '<span><i style="background:'+farge(l.p)+'"></i>'+esc(l.p)+(l.u?' › '+esc(l.u):'')+' · <b>'+fmtT(x.f)+'–'+fmtT(x.t)+'</b> · '+tt(x.t-x.f)+'</span><span class="ch" data-tled="1">Rediger</span>'+ovlTekst()}
 function tmkHtml(T2,R,px){var h="";
   T2.forEach(function(x,i){
     if((x.t-x.f)*px>46||fs)h+='<div class="tmk" style="left:'+((x.f-R[0])*px)+'px">'+fmtT(x.f)+'</div>';
@@ -3811,6 +3823,8 @@ function sistP(){return L.length?L[L.length-1].p:(D.sistP||(D.prosjekter[0]&&D.p
 function leggP(navn){if(navn&&!D.prosjekter.some(function(p){return p.navn===navn}))D.prosjekter.unshift({navn:navn,under:[]})}
 function leggU(p,u){if(!u)return;leggP(p);var x=D.prosjekter.filter(function(q){return q.navn===p})[0];if(x.under.indexOf(u)<0)x.under.push(u)}
 var tim=null;
+window.__lagret=function(){var e=document.getElementById("lagret");if(!e){e=document.createElement("div");e.id="lagret";e.style.cssText="position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:rgba(0,0,0,.72);color:#fff;padding:7px 14px;border-radius:16px;font-size:13px;z-index:99;pointer-events:none;transition:opacity .3s";document.body.appendChild(e)}
+  e.textContent="Lagret ✓";e.style.opacity="1";clearTimeout(window.__lt);window.__lt=setTimeout(function(){e.style.opacity="0"},1300)};
 function nav(u){(window.__nav||function(x){location.href=x})(u)}
 function snap(){return {tider:T,linjer:L,bilder:B,pnotater:N,dagnotat:DN,felles:FN}}
 function lagre(){clearTimeout(tim);tim=setTimeout(function(){nav("tidpaasted://lagre?d="+encodeURIComponent(JSON.stringify(snap()))+"&y="+Math.round(window.scrollY)+"&t="+Date.now())},450)}
@@ -3933,7 +3947,7 @@ function tegnArk(){
 }
 function tid(v){return v&&tilMin(v)!==null?v:null}
 document.addEventListener("click",function(e){
-  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-gap],[data-bx],[data-tled],[data-fs],[data-fsz],[data-fsr],[data-fsx],[data-nudge],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam],[data-kamn],[data-bf],[data-bpv],[data-nbf],[data-nbpv],[data-tegn],[data-pr],[data-pa],[data-ufjern]");
+  var t=e.target.closest("[data-l],[data-tl],[data-e],[data-ny],[data-ok],[data-ep],[data-eu],[data-enyp],[data-enyu],[data-st],[data-rest],[data-ld],[data-b],[data-nb],[data-nn],[data-nd],[data-sd],[data-lukk],[data-fixo],[data-gap],[data-bx],[data-tled],[data-fs],[data-fsz],[data-fsr],[data-fsx],[data-nudge],[data-bp],[data-bu],[data-bd],[data-vis],[data-nbp],[data-nbu],[data-nbnyp],[data-kam],[data-kamn],[data-bf],[data-bpv],[data-nbf],[data-nbpv],[data-tegn],[data-pr],[data-pa],[data-ufjern]");
   if(!t)return;
   var d=t.dataset, l=ed>=0?(L[ed]||null):null;
   if(d.l!==undefined){T.lunsj=+d.l}
@@ -3956,6 +3970,7 @@ document.addEventListener("click",function(e){
   else if(d.fsr!==undefined){rot=!rot}
   else if(d.nudge!==undefined&&sel===-2){var lq3=lunsjPos();if(lq3){drag={lun:true,mode:d.nudge.charAt(0),f:lq3.f,t:lq3.t,px:2,rot:false};applyDrag(+d.nudge.slice(1));drag=null}}
   else if(d.nudge!==undefined&&sel>=0){var T9=tider();if(T9[sel]){drag={i:sel,mode:d.nudge.charAt(0),f:T9[sel].f,t:T9[sel].t,T2:T9,snap:JSON.parse(JSON.stringify(L)),px:2,rot:false};applyDrag(+d.nudge.slice(1));drag=null}}
+  else if(d.fixo!==undefined){fiksOvl();render();lagre()}
   else if(d.gap!==undefined&&l){var tg=tider(),xg=tg[ed];if(d.gap==="p"&&tg[ed-1])settTid(ed,tg[ed-1].t,xg.t);else if(d.gap==="n"&&tg[ed+1])settTid(ed,xg.f,tg[ed+1].f)}
   else if(d.ld!==undefined){if(slettKlar==="l"+d.ld){L.splice(+d.ld,1);ed=-1;slettKlar=""}else{slettKlar="l"+d.ld;render();return}}
   else if(d.b!==undefined){bOpen=+d.b;slettKlar=""}
@@ -4009,8 +4024,9 @@ function applyDrag(dm){
     setLunsj(f0,t0);if(drag.moved===undefined){render();lagre()}else posTl();return}
   var i=drag.i,T2=drag.T2,f=drag.f,t=drag.t,minF=0,maxT=1439;
   if(drag.mode==="l")f+=dm;else if(drag.mode==="r")t+=dm;else{f+=dm;t+=dm}
-  if(i>0&&T2[i-1].t===drag.f)minF=T2[i-1].f+5;
-  if(i<L.length-1&&T2[i+1].f===drag.t)maxT=T2[i+1].t-5;
+  var gr=grense(i,T2);minF=gr.lo;maxT=gr.hi;
+  if(i>0&&T2[i-1].t===drag.f)minF=Math.max(minF,T2[i-1].f+5);
+  if(i<L.length-1&&T2[i+1].f===drag.t)maxT=Math.min(maxT,T2[i+1].t-5);
   if(drag.mode==="m"){var len=drag.t-drag.f;if(f<minF){f=minF;t=f+len}if(t>maxT){t=maxT;f=t-len}}
   else{f=Math.max(minF,f);t=Math.min(maxT,t);if(drag.mode==="l"&&f>t-5)f=t-5;if(drag.mode==="r"&&t<f+5)t=f+5}
   L.splice(0,L.length);drag.snap.forEach(function(x){L.push(JSON.parse(JSON.stringify(x)))});
@@ -4155,6 +4171,9 @@ async function dagsside(sted, nøk, initFn, etter) {
       await melding("Kunne ikke lagre", String(r && r.message ? r.message : r));
       return;
     }
+    try {
+      await wv.evaluateJavaScript("window.__lagret&&window.__lagret()");
+    } catch (e) {}
     if (t.type === "lagre") return;
     if (t.type === "bilder") {
       await hentNyeBilder(wv);
