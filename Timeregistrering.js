@@ -1163,7 +1163,7 @@ const MÅNED = ["jan", "feb", "mar", "apr", "mai", "jun", "jul", "aug", "sep", "
 const OVERSIKT_CSS = `:root{color-scheme:light dark;--bg:#f2f2f7;--kort:#fff;--fg:#111;--mut:#6b6b72;--acc:#0a84ff;--acc2:#e8f1ff;--varsel:#b26a00;--varselbg:#fff4e0;--grå:#eeeef2}
 @media (prefers-color-scheme:dark){:root{--bg:#000;--kort:#1c1c1e;--fg:#f2f2f7;--mut:#9a9aa1;--acc:#4da3ff;--acc2:#12263d;--varsel:#ffb84d;--varselbg:#33260f;--grå:#2c2c2e}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px -apple-system,system-ui,sans-serif;padding:68px 14px calc(40px + env(safe-area-inset-bottom))}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px -apple-system,system-ui,sans-serif;padding:104px 14px calc(40px + env(safe-area-inset-bottom))}
 .topp{margin:0 4px 14px}
 .sted{font-size:14px;color:var(--mut);letter-spacing:.02em;text-transform:uppercase}
 .sum{font-size:46px;font-weight:700;letter-spacing:-.02em;line-height:1.1}
@@ -2846,6 +2846,18 @@ function byttProsjektNavn(gammel, ny) {
 
 // Prosjekter: ferdig/aktiv, referanse (kunde/nr), nytt navn
 async function prosjekterMeny() {
+  // Prosjekter som bare finnes på timelinjer (ikke i listen) tas med
+  const mm = lastMan();
+  let ny = false;
+  Object.keys(mm.dager).forEach(k =>
+    (mm.dager[k].linjer || []).forEach(li => {
+      if (li.p && !mm.prosjekter.some(y => y.navn === li.p)) {
+        mm.prosjekter.push({ navn: li.p, under: [] });
+        ny = true;
+      }
+    })
+  );
+  if (ny) lagreMan();
   for (;;) {
     const l = lastMan().prosjekter.slice().sort((a, b) => (a.navn < b.navn ? -1 : 1));
     if (!l.length) {
@@ -3167,6 +3179,7 @@ function forsideData(sted, innst) {
       ["bytt", "Start/bytt prosjekt …", ak ? puTekst(ak) : "ingen pågående", false],
       ["notat", "Notat og bilder i dag", "tekst og bilder", false],
       ["reg", "Registrering", "andre dager, prosjekter", false],
+      ["prosjekter", "Prosjekter", "nytt navn, ferdig, referanse", false],
       ["sok", "Søk", "notater, bilder, kunder, steder", false],
       ["ordre", "Ordrer", "kunder og bestillinger", false],
       ["rapporter", "Rapporter", "prosjekt, logg, timeliste", false],
@@ -6404,6 +6417,7 @@ async function forsideVis(innst, wvIn) {
     else if (type === "notat") await dagsside(sted, nøk || dag0(), null, null);
     else if (type === "reg") await registreringMeny(sted, dag0());
     else if (type === "dag") await dagMeny(sted, nøk);
+    else if (type === "prosjekter") await prosjekterMeny();
     else if (type === "sok") await søkSide(innst);
     else if (type === "ordre") await ordreSide(innst);
     else if (type === "rapporter") {
