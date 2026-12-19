@@ -746,8 +746,21 @@ async function sendVarsel(tittel, melding) {
     } catch (e) { return "Oppgaven er lagret, men varselet kunne ikke sendes (" + (e.message || e) + ")."; }
   }
 }
+async function testVarsel() {
+  const emne = S.varsel && S.varsel.ntfy;
+  if (!emne) { S.info = "Fant ikke varsel-emne. Kjør «Synk nå» i appen først."; return teg(); }
+  let ut = "Emne …" + emne.slice(-5) + ". ";
+  try {
+    const r = await fetch("https://ntfy.sh/" + encodeURIComponent(emne) + "?title=" + encodeURIComponent("Test fra nettsiden"), { method: "POST", body: "Testvarsel fra sjefens side" });
+    ut += "POST: HTTP " + r.status + " " + (await r.text()).slice(0, 120);
+  } catch (e) {
+    ut += "POST feilet: " + (e.message || e) + ". ";
+    try { await fetch("https://ntfy.sh/" + encodeURIComponent(emne) + "/publish?title=Test&message=" + encodeURIComponent("Reservevei"), { mode: "no-cors" }); ut += "GET sendt (ukjent svar)."; } catch (e2) { ut += "GET feilet: " + (e2.message || e2); }
+  }
+  S.info = ut; teg();
+}
 function oppgaveSide() {
-  let h = '<div class="rad"><span class="mu">Tildel prosjekter og oppgaver. Den ansatte får varsel.</span><button id="nyOppg">+ Tildel</button></div>';
+  let h = '<div class="rad"><span class="mu">Tildel prosjekter og oppgaver. Den ansatte får varsel.</span><button id="nyOppg">+ Tildel</button></div><div style="margin:4px 0"><button class="lys liten" id="testV">Test varsel</button></div>';
   const ls = S.oppgaver.slice().reverse();
   if (!ls.length) h += '<div class="tom">Ingen oppgaver ennå.</div>';
   ls.forEach(o => {
@@ -782,6 +795,7 @@ function oppgaveDialog(preP) {
 }
 function bindOppgaver() {
   const n = $("#nyOppg"); if (n) n.onclick = () => oppgaveDialog();
+  const tv = $("#testV"); if (tv) tv.onclick = testVarsel;
   document.querySelectorAll("[data-oslett]").forEach(e => (e.onclick = () => dialog("Fjerne oppgaven?", "<div class='mu'>Den fjernes også hos den ansatte ved neste synk.</div>", async () => {
     for (let i = 0; i < 3; i++) {
       const f = await les("sjef/oppgaver.json", []);
