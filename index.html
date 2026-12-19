@@ -737,12 +737,12 @@ async function sendVarsel(tittel, melding) {
     // Enkel POST uten egne headere (ingen preflight); tittel og prioritet i adressen
     const r = await fetch("https://ntfy.sh/" + encodeURIComponent(emne) + "?" + q, { method: "POST", body: melding });
     if (!r.ok) throw new Error("ntfy " + r.status);
-    return "Oppgaven er lagret og varsel er sendt.";
+    return "Oppgaven er lagret og varsel er sendt til emnet som slutter på «" + emne.slice(-5) + "» (ntfy svarte OK).";
   } catch (e0) {
     try {
       // Reserve: GET uten å lese svaret (virker selv om nettleseren blokkerer CORS)
       await fetch("https://ntfy.sh/" + encodeURIComponent(emne) + "/publish?message=" + encodeURIComponent(melding) + "&" + q, { mode: "no-cors" });
-      return "Oppgaven er lagret og varsel er sendt.";
+      return "Oppgaven er lagret. Varsel sendt via reserveveien til emnet som slutter på «" + emne.slice(-5) + "» (uten svar fra ntfy).";
     } catch (e) { return "Oppgaven er lagret, men varselet kunne ikke sendes (" + (e.message || e) + ")."; }
   }
 }
