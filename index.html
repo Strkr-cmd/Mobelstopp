@@ -729,29 +729,12 @@ async function prosjektHandling(navn, handling) {
   await leggTil("sjef/prosjekter.json", o, `${handling} ${navn}`);
   S.sjefPros.push(o);
 }
-// Sender uten å lese svaret: sendBeacon (POST), ellers bilde-GET. Virker selv når Safari blokkerer fetch mot andre nettsteder.
-function fyrAv(emne, tittel, melding) {
-  const u = "https://ntfy.sh/" + encodeURIComponent(emne);
-  const q = "title=" + encodeURIComponent(tittel) + "&priority=4&tags=clipboard";
-  let via = "";
-  try { if (navigator.sendBeacon && navigator.sendBeacon(u + "?" + q, melding)) via = "beacon"; } catch (e) {}
-  if (!via) { new Image().src = u + "/publish?message=" + encodeURIComponent(melding) + "&" + q + "&_=" + Date.now(); via = "bilde"; }
-  return via;
-}
-async function sendVarsel(tittel, melding) {
-  const emne = S.varsel && S.varsel.ntfy;
-  if (!emne) return "Oppgaven er lagret, men varsel er ikke sendt: appen hos den ansatte har ikke satt opp varsel ennå.";
-  const via = fyrAv(emne, tittel, melding);
-  return "Oppgaven er lagret. Varsel sendt (" + via + ") til emnet som slutter på «" + emne.slice(-5) + "». Kommer det ikke fram, si fra.";
-}
-async function testVarsel() {
-  const emne = S.varsel && S.varsel.ntfy;
-  if (!emne) { S.info = "Fant ikke varsel-emne. Kjør «Synk nå» i appen først."; return teg(); }
-  const via = fyrAv(emne, "Test fra nettsiden", "Testvarsel fra sjefens side");
-  S.info = "Testvarsel sendt (" + via + ") til emne …" + emne.slice(-5) + ". Kommer det på telefonen innen noen sekunder?"; teg();
+// Varsel sendes ikke fra nettleseren (Safari blokkerer det), men av GitHub-jobben .github/workflows/varsel.yml i det delte repoet når sjef/oppgaver.json endres.
+async function sendVarsel() {
+  return "Oppgaven er lagret. Varselet sendes av GitHub-jobben i løpet av et halvt minutt.";
 }
 function oppgaveSide() {
-  let h = '<div class="rad"><span class="mu">Tildel prosjekter og oppgaver. Den ansatte får varsel.</span><button id="nyOppg">+ Tildel</button></div><div style="margin:4px 0"><button class="lys liten" id="testV">Test varsel</button></div>';
+  let h = '<div class="rad"><span class="mu">Tildel prosjekter og oppgaver. Den ansatte får varsel.</span><button id="nyOppg">+ Tildel</button></div>';
   const ls = S.oppgaver.slice().reverse();
   if (!ls.length) h += '<div class="tom">Ingen oppgaver ennå.</div>';
   ls.forEach(o => {
@@ -786,7 +769,6 @@ function oppgaveDialog(preP) {
 }
 function bindOppgaver() {
   const n = $("#nyOppg"); if (n) n.onclick = () => oppgaveDialog();
-  const tv = $("#testV"); if (tv) tv.onclick = testVarsel;
   document.querySelectorAll("[data-oslett]").forEach(e => (e.onclick = () => dialog("Fjerne oppgaven?", "<div class='mu'>Den fjernes også hos den ansatte ved neste synk.</div>", async () => {
     for (let i = 0; i < 3; i++) {
       const f = await les("sjef/oppgaver.json", []);
