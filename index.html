@@ -729,35 +729,26 @@ async function prosjektHandling(navn, handling) {
   await leggTil("sjef/prosjekter.json", o, `${handling} ${navn}`);
   S.sjefPros.push(o);
 }
+// Sender uten å lese svaret: sendBeacon (POST), ellers bilde-GET. Virker selv når Safari blokkerer fetch mot andre nettsteder.
+function fyrAv(emne, tittel, melding) {
+  const u = "https://ntfy.sh/" + encodeURIComponent(emne);
+  const q = "title=" + encodeURIComponent(tittel) + "&priority=4&tags=clipboard";
+  let via = "";
+  try { if (navigator.sendBeacon && navigator.sendBeacon(u + "?" + q, melding)) via = "beacon"; } catch (e) {}
+  if (!via) { new Image().src = u + "/publish?message=" + encodeURIComponent(melding) + "&" + q + "&_=" + Date.now(); via = "bilde"; }
+  return via;
+}
 async function sendVarsel(tittel, melding) {
   const emne = S.varsel && S.varsel.ntfy;
   if (!emne) return "Oppgaven er lagret, men varsel er ikke sendt: appen hos den ansatte har ikke satt opp varsel ennå.";
-  const q = "title=" + encodeURIComponent(tittel) + "&priority=4&tags=clipboard";
-  try {
-    // Enkel POST uten egne headere (ingen preflight); tittel og prioritet i adressen
-    const r = await fetch("https://ntfy.sh/" + encodeURIComponent(emne) + "?" + q, { method: "POST", body: melding });
-    if (!r.ok) throw new Error("ntfy " + r.status);
-    return "Oppgaven er lagret og varsel er sendt til emnet som slutter på «" + emne.slice(-5) + "» (ntfy svarte OK).";
-  } catch (e0) {
-    try {
-      // Reserve: GET uten å lese svaret (virker selv om nettleseren blokkerer CORS)
-      await fetch("https://ntfy.sh/" + encodeURIComponent(emne) + "/publish?message=" + encodeURIComponent(melding) + "&" + q, { mode: "no-cors" });
-      return "Oppgaven er lagret. Varsel sendt via reserveveien til emnet som slutter på «" + emne.slice(-5) + "» (uten svar fra ntfy).";
-    } catch (e) { return "Oppgaven er lagret, men varselet kunne ikke sendes (" + (e.message || e) + ")."; }
-  }
+  const via = fyrAv(emne, tittel, melding);
+  return "Oppgaven er lagret. Varsel sendt (" + via + ") til emnet som slutter på «" + emne.slice(-5) + "». Kommer det ikke fram, si fra.";
 }
 async function testVarsel() {
   const emne = S.varsel && S.varsel.ntfy;
   if (!emne) { S.info = "Fant ikke varsel-emne. Kjør «Synk nå» i appen først."; return teg(); }
-  let ut = "Emne …" + emne.slice(-5) + ". ";
-  try {
-    const r = await fetch("https://ntfy.sh/" + encodeURIComponent(emne) + "?title=" + encodeURIComponent("Test fra nettsiden"), { method: "POST", body: "Testvarsel fra sjefens side" });
-    ut += "POST: HTTP " + r.status + " " + (await r.text()).slice(0, 120);
-  } catch (e) {
-    ut += "POST feilet: " + (e.message || e) + ". ";
-    try { await fetch("https://ntfy.sh/" + encodeURIComponent(emne) + "/publish?title=Test&message=" + encodeURIComponent("Reservevei"), { mode: "no-cors" }); ut += "GET sendt (ukjent svar)."; } catch (e2) { ut += "GET feilet: " + (e2.message || e2); }
-  }
-  S.info = ut; teg();
+  const via = fyrAv(emne, "Test fra nettsiden", "Testvarsel fra sjefens side");
+  S.info = "Testvarsel sendt (" + via + ") til emne …" + emne.slice(-5) + ". Kommer det på telefonen innen noen sekunder?"; teg();
 }
 function oppgaveSide() {
   let h = '<div class="rad"><span class="mu">Tildel prosjekter og oppgaver. Den ansatte får varsel.</span><button id="nyOppg">+ Tildel</button></div><div style="margin:4px 0"><button class="lys liten" id="testV">Test varsel</button></div>';
