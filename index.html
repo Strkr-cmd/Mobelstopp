@@ -62,7 +62,7 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:5px 6px;b
 const LS = "mobelstopp_sjef_v1";
 let cfg = null;
 try { cfg = JSON.parse(localStorage.getItem(LS) || "null"); } catch (e) {}
-const S = { linjer: {}, prosjekter: [], svar: {}, forslag: [], notater: [], sjefPros: [], bilderA: [], notaterA: [], rapport: null, valgt: null, timer: { dager: {}, aktiv: null, siste: [] }, visTimer: false, visOppg: false, oppgaver: [], oppgStatus: {}, varsel: null, info: "", feil: "", laster: false, bilder: {} };
+const S = { linjer: {}, prosjekter: [], svar: {}, forslag: [], notater: [], sjefPros: [], bilderA: [], notaterA: [], rapport: null, valgt: null, timer: { dager: {}, aktiv: null, siste: [] }, visTimer: false, visOppg: false, oppgaver: [], oppgStatus: {}, tilSjef: [], sjefStatus: {}, varsel: null, info: "", feil: "", laster: false, bilder: {} };
 
 const $ = s => document.querySelector(s);
 const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -117,11 +117,12 @@ async function leggTil(sti, obj, msg) {
 async function last(stille) {
   if (!stille) { S.laster = true; S.feil = ""; teg(); }
   try {
-    const [l, p, sv, f, n, sp, ba, na, tm, op, os0, vs] = await Promise.all([
+    const [l, p, sv, f, n, sp, ba, na, tm, op, os0, vs, tsj, sst] = await Promise.all([
       les("ansatt/linjer.json", {}), les("ansatt/prosjekter.json", []), les("ansatt/svar.json", {}),
       les("sjef/forslag.json", []), les("sjef/notater.json", []), les("sjef/prosjekter.json", []), les("ansatt/bilder.json", []), les("ansatt/prosjektnotater.json", []), les("sjef/timer.json", { dager: {}, aktiv: null, siste: [] }),
-      les("sjef/oppgaver.json", []), les("ansatt/oppgaver.json", {}), les("ansatt/varsel.json", null),
+      les("sjef/oppgaver.json", []), les("ansatt/oppgaver.json", {}), les("ansatt/varsel.json", null), les("ansatt/sjefoppgaver.json", []), les("sjef/oppgavestatus.json", {}),
     ]);
+    S.tilSjef = Array.isArray(tsj.data) ? tsj.data : []; S.sjefStatus = (sst.data && !Array.isArray(sst.data)) ? sst.data : {};
     S.oppgaver = Array.isArray(op.data) ? op.data : []; S.oppgStatus = os0.data || {}; S.varsel = vs.data;
     S.timer = Object.assign({ dager: {}, aktiv: null, siste: [] }, tm.data || {});
     S.linjer = l.data || {}; S.prosjekter = p.data || []; S.svar = sv.data || {};
@@ -733,42 +734,65 @@ async function prosjektHandling(navn, handling) {
 async function sendVarsel() {
   return "Oppgaven er lagret. Varselet sendes av GitHub-jobben i løpet av et halvt minutt.";
 }
+const oppgTittel = o => o.p ? `${esc(o.p)}${o.u ? " › " + esc(o.u) : ""}` : esc(o.tekst || "Oppgave");
+const oppgUtfort = o => S.oppgStatus[o.id] || S.sjefStatus[o.id];
+function oppgKort(o, mine) {
+  const st = oppgUtfort(o);
+  const utf = S.sjefStatus[o.id];
+  return `<div class="kort" ${st ? 'style="opacity:.65"' : ""}><div class="rad"><span class="stor">${oppgTittel(o)}</span><span class="merke ${st ? "m-god" : "m-venter"}">${st ? "utført" + (utf ? " av deg" : "") : "åpen"}</span></div>
+      ${o.p && o.tekst ? `<div style="margin:6px 0">${esc(o.tekst)}</div>` : ""}<div class="mu">${o.frist ? "Frist " + esc(o.frist) + " · " : ""}${esc(String(o.tid || "").slice(0, 10))}</div>
+      <div style="margin-top:6px">${utf ? `<button class="lys liten" data-oangre="${esc(o.id)}">Angre utført</button> ` : !st ? `<button class="liten" data-outf="${esc(o.id)}">Utført</button> ` : ""}${mine ? "" : `<button class="rod liten" data-oslett="${esc(o.id)}">Fjern</button>`}</div></div>`;
+}
 function oppgaveSide() {
   let h = '<div class="rad"><span class="mu">Tildel prosjekter og oppgaver. Den ansatte får varsel.</span><button id="nyOppg">+ Tildel</button></div>';
-  const ls = S.oppgaver.slice().reverse();
-  if (!ls.length) h += '<div class="tom">Ingen oppgaver ennå.</div>';
-  ls.forEach(o => {
-    const st = S.oppgStatus[o.id];
-    h += `<div class="kort"><div class="rad"><span class="stor">${esc(o.p || "Oppgave")}${o.u ? " › " + esc(o.u) : ""}</span><span class="merke ${st ? "m-god" : "m-venter"}">${st ? "utført" : "åpen"}</span></div>
-      ${o.tekst ? `<div style="margin:6px 0">${esc(o.tekst)}</div>` : ""}<div class="mu">${o.frist ? "Frist " + esc(o.frist) + " · " : ""}${esc(String(o.tid || "").slice(0, 10))}</div>
-      <div style="margin-top:6px"><button class="rod liten" data-oslett="${esc(o.id)}">Fjern</button></div></div>`;
+  const alle = [["Til den ansatte", S.oppgaver, false], ["Til deg (fra den ansatte)", S.tilSjef, true]];
+  alle.forEach(([tit, liste, mine]) => {
+    h += `<h3 style="margin:18px 0 4px">${tit}</h3>`;
+    const ls = liste.slice().reverse();
+    const apne = ls.filter(o => !oppgUtfort(o)), ferdige = ls.filter(o => oppgUtfort(o));
+    if (!ls.length) h += '<div class="tom">Ingen oppgaver.</div>';
+    apne.forEach(o => (h += oppgKort(o, mine)));
+    if (ferdige.length) h += `<div class="mu" style="margin:10px 0 2px">Utførte (${ferdige.length})</div>` + ferdige.map(o => oppgKort(o, mine)).join("");
   });
   return h;
 }
+async function settOppgStatus(id, utfort) {
+  for (let i = 0; i < 3; i++) {
+    const f = await les("sjef/oppgavestatus.json", {});
+    const d = (f.data && !Array.isArray(f.data)) ? f.data : {};
+    if (utfort) d[id] = { status: "utført", av: av(), tid: new Date().toISOString() }; else delete d[id];
+    try { await skrivFil("sjef/oppgavestatus.json", kod(JSON.stringify(d, null, 1)), f.sha, "oppgavestatus"); S.sjefStatus = d; return; }
+    catch (e) { if (i === 2 || (e.status !== 409 && e.status !== 422)) throw e; }
+  }
+}
 function oppgaveDialog(preP) {
   const pn = prosjektNavn().filter(n => !erFerdig(n));
-  dialog("Tildel prosjekt eller oppgave", `<label>Prosjekt</label><select id="o_p"><option value="">(nytt prosjekt …)</option>${pn.map(n => `<option ${n === preP ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+  dialog("Tildel prosjekt eller oppgave", `<label>Prosjekt</label><select id="o_p"><option value="-">(ingen prosjekt – bare oppgave)</option><option value="">(nytt prosjekt …)</option>${pn.map(n => `<option ${n === preP ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
     <input id="o_pn" placeholder="Navn på nytt prosjekt" style="display:none"><label>Underkategori (valgfritt)</label><input id="o_u" placeholder="f.eks. Montering"><label>Oppgave (valgfritt)</label><textarea id="o_t" rows="3" placeholder="Hva skal gjøres?"></textarea><label>Frist (valgfritt)</label><input type="date" id="o_f">`,
     async () => {
-      const valgt = $("#o_p").value, p = valgt || $("#o_pn").value.trim(), u = $("#o_u").value.trim(), tekst = $("#o_t").value.trim(), frist = $("#o_f").value;
-      if (!p) throw new Error("Velg eller skriv et prosjekt");
-      if (!valgt && prosjektNavn().includes(p) && erFerdig(p)) throw new Error("«" + p + "» er ferdig. Åpne det igjen på prosjektsiden først.");
-      const eksisterer = prosjektNavn().includes(p);
-      if (!eksisterer || (u && !underkat(p).includes(u))) {
+      const valgt0 = $("#o_p").value, ingen = valgt0 === "-", valgt = ingen ? "" : valgt0, p = ingen ? "" : (valgt || $("#o_pn").value.trim()), u = ingen ? "" : $("#o_u").value.trim(), tekst = $("#o_t").value.trim(), frist = $("#o_f").value;
+      if (ingen && !tekst) throw new Error("Skriv hva som skal gjøres");
+      if (!ingen && !p) throw new Error("Velg eller skriv et prosjekt");
+      if (!ingen && !valgt && prosjektNavn().includes(p) && erFerdig(p)) throw new Error("«" + p + "» er ferdig. Åpne det igjen på prosjektsiden først.");
+      const eksisterer = ingen || prosjektNavn().includes(p);
+      if (!ingen && (!eksisterer || (u && !underkat(p).includes(u)))) {
         await leggTil("sjef/prosjekter.json", { navn: p, under: u ? [u] : [], av: av(), tid: new Date().toISOString() }, `nytt prosjekt ${p}`);
         S.sjefPros.push({ navn: p, under: u ? [u] : [] });
       }
       const o = { id: nyId(), p, u, tekst, frist, av: av(), tid: new Date().toISOString() };
       await leggTil("sjef/oppgaver.json", o, "ny oppgave");
       S.oppgaver.push(o);
-      S.info = await sendVarsel(tekst ? "Ny oppgave fra " + av() : "Nytt prosjekt fra " + av(), `${p}${u ? " › " + u : ""}${tekst ? ": " + tekst : ""}${frist ? " (frist " + frist + ")" : ""}`);
+      S.info = await sendVarsel();
       teg();
     }, "Send");
-  const vis = () => { $("#o_pn").style.display = $("#o_p").value ? "none" : "block"; };
+  const vis = () => { const v = $("#o_p").value; $("#o_pn").style.display = v === "" ? "block" : "none"; $("#o_u").style.display = v === "-" ? "none" : "block"; };
   $("#o_p").onchange = vis; vis();
 }
 function bindOppgaver() {
   const n = $("#nyOppg"); if (n) n.onclick = () => oppgaveDialog();
+  const kjorO = (sel, f) => document.querySelectorAll(sel).forEach(e => (e.onclick = async () => { try { await f(e); } catch (er) { S.feil = er.message || String(er); } teg(); }));
+  kjorO("[data-outf]", e => settOppgStatus(e.dataset.outf, true));
+  kjorO("[data-oangre]", e => settOppgStatus(e.dataset.oangre, false));
   document.querySelectorAll("[data-oslett]").forEach(e => (e.onclick = () => dialog("Fjerne oppgaven?", "<div class='mu'>Den fjernes også hos den ansatte ved neste synk.</div>", async () => {
     for (let i = 0; i < 3; i++) {
       const f = await les("sjef/oppgaver.json", []);

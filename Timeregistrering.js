@@ -3472,6 +3472,7 @@ function forsideData(sted, innst) {
           ["reg", "Registrering", "andre dager", false],
           ["rapporter", "Rapporter", "prosjekt, logg, timeliste", false],
           ["tidslinje", "Tidslinje", "importer og se oversikt", false],
+          ...(synkAktiv(innst) ? [["tilsjef", "Oppgave til sjef", "legges på nettsiden hans", false]] : []),
         ],
       },
     ],
@@ -3576,6 +3577,7 @@ async function prosjektModus(innst, wvIn) {
       return;
     }
     if (type === "oppg") await oppgaveMeny(innst, n, sted);
+    else if (type === "tilsjef") await oppgaveTilSjef(innst);
     else if (type === "pstart") {
       const u = await velgUnder(n);
       if (u === undefined) return;
@@ -3614,7 +3616,7 @@ async function prosjektModus(innst, wvIn) {
   await grafiskSide(
     y => byggForsideHtml(oppgaverTilGrupper(Object.assign(prosjektmodusData(st(), innst), { y, poll: true }))),
     kjør,
-    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, lastSynk().behandlet, lastSynk().oppgaver, lastSynk().oppgStatus]),
+    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, lastSynk().behandlet, lastSynk().oppgaver, lastSynk().oppgStatus, lastSynk().sjefStatus]),
     wvIn
   );
 }
@@ -5678,7 +5680,7 @@ let synkData = null;
 let synkSkitten = false;
 function lastSynk() {
   if (synkData) return synkData;
-  synkData = { sist: null, feil: null, hash: {}, sha: {}, forslag: [], notater: [], behandlet: {}, oppgaver: [], oppgStatus: {} };
+  synkData = { sist: null, feil: null, hash: {}, sha: {}, forslag: [], notater: [], behandlet: {}, oppgaver: [], oppgStatus: {}, sjefStatus: {}, tilSjef: [] };
   try {
     if (fm.fileExists(SYNKFIL())) {
       const o = JSON.parse(fm.readString(SYNKFIL()));
@@ -5903,6 +5905,11 @@ async function hentFraSjef(innst) {
   await behandleProsjektHandlinger(pl);
   slåSammenProsjekter(pl.filter(x => x && !x.handling));
   sd.oppgaver = (await les("sjef/oppgaver.json")).filter(x => x && x.id);
+  try {
+    const sf = await ghHent(innst, innst.synk.repo, "sjef/oppgavestatus.json");
+    const so = sf ? JSON.parse(sf.tekst) : {};
+    sd.sjefStatus = so && typeof so === "object" && !Array.isArray(so) ? so : {};
+  } catch (e) {}
   if (!fm.fileExists(SJEFBILDER())) fm.createDirectory(SJEFBILDER(), true);
   for (const n of sd.notater) {
     if (!n.bilde || !n.id) continue;
@@ -5951,11 +5958,11 @@ function ntfyEmne(innst) {
   }
   return innst.synk.ntfy;
 }
-const åpneOppgaver = () => lastSynk().oppgaver.filter(o => !lastSynk().oppgStatus[o.id]);
+const åpneOppgaver = () => lastSynk().oppgaver.filter(o => !lastSynk().oppgStatus[o.id] && !(lastSynk().sjefStatus || {})[o.id]);
 function oppgaverTilGrupper(c) {
   const ls = åpneOppgaver();
   if (!ls.length) return c;
-  c.grupper = [{ tittel: `Oppgaver fra sjef (${ls.length})`, knapper: ls.map(o => ["oppg", o.p || "Oppgave", [o.u, o.tekst].filter(Boolean).join(" · ") || "trykk for å åpne", true, o.id]) }].concat(c.grupper || []);
+  c.grupper = [{ tittel: `Oppgaver fra sjef (${ls.length})`, knapper: ls.map(o => ["oppg", o.p || o.tekst || "Oppgave", [o.u, o.p ? o.tekst : "", o.frist ? "frist " + o.frist : ""].filter(Boolean).join(" · ") || "trykk for å åpne", true, o.id]) }].concat(c.grupper || []);
   return c;
 }
 async function oppgaveMeny(innst, id, sted) {
@@ -5963,7 +5970,7 @@ async function oppgaveMeny(innst, id, sted) {
   if (!o) return;
   const a = new GAlert();
   a.title = o.p ? `${o.p}${o.u ? " › " + o.u : ""}` : "Oppgave";
-  a.message = [o.tekst, o.frist ? "Frist: " + o.frist : "", o.av ? "Fra " + o.av : ""].filter(Boolean).join("\n");
+  a.message = [o.p || !o.tekst ? o.tekst : o.tekst, o.frist ? "Frist: " + o.frist : "", o.av ? "Fra " + o.av : ""].filter(Boolean).join("\n");
   if (o.p) a.addAction("Start prosjektet nå");
   a.addAction("Merk som utført");
   const v = await sheetMedAvbryt(a, o.p ? 2 : 1, "Lukk");
@@ -5975,6 +5982,28 @@ async function oppgaveMeny(innst, id, sted) {
   lastSynk().oppgStatus[id] = { status: "utført", tid: new Date().toISOString() };
   lagreSynkData();
   synkSkitten = true;
+}
+// Oppgave til sjefen: ligger på nettsiden hans (ingen push)
+async function oppgaveTilSjef(innst) {
+  const a = new GAlert();
+  a.title = "Oppgave til sjef";
+  a.message = "Vises på sjefens nettside. Prosjekt og frist er valgfritt.";
+  a.addTextField("Oppgave", "");
+  a.addTextField("Prosjekt (valgfritt)", "");
+  a.addTextField("Frist ÅÅÅÅ-MM-DD (valgfritt)", "");
+  a.addAction("Legg inn");
+  a.addCancelAction("Avbryt");
+  if ((await a.present()) < 0) return;
+  const tekst = a.textFieldValue(0).trim();
+  if (!tekst) return;
+  const p = a.textFieldValue(1).trim();
+  const frist = a.textFieldValue(2).trim();
+  const sd = lastSynk();
+  sd.tilSjef = (sd.tilSjef || []).concat([{ id: nyId(), p, u: "", tekst, frist, av: (innst && innst.ansatt) || "Ansatt", tid: new Date().toISOString() }]);
+  lagreSynkData();
+  synkSkitten = true;
+  await synkHvisSkitten(innst);
+  await melding("Lagt inn", "Oppgaven ligger nå på sjefens nettside.");
 }
 async function varselInnstillinger(innst) {
   const emne = ntfyEmne(innst);
@@ -6089,6 +6118,7 @@ async function synkNåInn(innst) {
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/prosjektnotater.json", JSON.stringify(byggProsjektNotater(innst), null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/svar.json", JSON.stringify(d.svar, null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/oppgaver.json", JSON.stringify(sd.oppgStatus || {}, null, 1), msg);
+    await skrivHvisEndret(innst, innst.synk.repo, "ansatt/sjefoppgaver.json", JSON.stringify(sd.tilSjef || [], null, 1), msg);
     await skrivHvisEndret(innst, innst.synk.repo, "ansatt/varsel.json", JSON.stringify({ ntfy: ntfyEmne(innst) }), msg);
     await synkOrdrer(innst);
     await synkPrivat(innst);
@@ -7160,6 +7190,10 @@ async function forsideVis(innst, wvIn) {
       await synkHvisSkitten(innst);
       return;
     }
+    if (type === "tilsjef") {
+      await oppgaveTilSjef(innst);
+      return;
+    }
     if (type === "prosjektmodus") {
       await prosjektModus(innst, wv);
       return "ferdig";
@@ -7185,7 +7219,7 @@ async function forsideVis(innst, wvIn) {
   await grafiskSide(
     y => byggForsideHtml(oppgaverTilGrupper(Object.assign(forsideData(st(), innst), { y, poll: true }))),
     kjør,
-    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, innst.enkelVisning, lastSynk().behandlet, lastSynk().notater.length, lastSynk().oppgaver, lastSynk().oppgStatus]),
+    () => JSON.stringify([lastMan(), lastNotater(), innst.sisteJobb, innst.enkelVisning, lastSynk().behandlet, lastSynk().notater.length, lastSynk().oppgaver, lastSynk().oppgStatus, lastSynk().sjefStatus]),
     wvIn
   );
 }
